@@ -5,6 +5,46 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-02
+
+### Added
+
+- An MDX expression can read a JSON file imported by a default import, as
+  Astro allows: after `import data from "./data.json"`, `{data.name}` works
+  in body text, in an HTML attribute and in a component prop. The import
+  must be a relative path that stays inside the project, and a missing or
+  invalid file raises `Andromeda::Components::InvalidDataImportError`.
+  A named import from a JSON file is still unsupported.
+- A template literal without a `${...}` substitution is evaluated as a
+  string, so `` {`const a = {x:1}`} `` no longer raises.
+
+### Changed
+
+- An expression in an HTML element's attribute, such as
+  `<a href={frontmatter.url}>`, is now evaluated like one in body text:
+  literals and `frontmatter.x` give their value, and anything else raises
+  `UnsupportedExpressionError`. It used to output the expression's source,
+  such as `href="frontmatter.url"`. **Content that relied on this now fails
+  to build.**
+- A spread attribute (`{...props}`) on a component or an HTML element now
+  raises `UnsupportedExpressionError`. It used to be dropped, so the
+  component rendered without those props. **Content that uses one now
+  fails to build.**
+
+### Fixed
+
+- A string expression directly inside `<script>` or `<style>` is output
+  without HTML escaping, as Astro does. `<` and `'` used to be escaped,
+  which broke the script.
+- `{false}`, `{null}` and `{undefined}` render nothing, as in Astro. They
+  used to raise `UnsupportedExpressionError`, and `enabled={false}` on a
+  component did too.
+- An array expression renders its elements one after another, as in Astro
+  (`{["a", "b"]}` gives `ab`), instead of Ruby's `["a", "b"]`.
+- A heading made of an expression, such as `# {frontmatter.title}`, gets
+  its id and `headings` text from the evaluated value. The id used to be
+  empty.
+
 ## [0.8.1] - 2026-11-21
 
 ### Changed
@@ -302,6 +342,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generators: `andromeda:install`, `andromeda:collection`,
   `andromeda:component` and `andromeda:import_astro`.
 
+[0.9.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.9.0
 [0.8.1]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.8.1
 [0.8.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.8.0
 [0.7.1]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.7.1
