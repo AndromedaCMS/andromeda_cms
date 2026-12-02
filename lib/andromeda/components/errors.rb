@@ -71,7 +71,7 @@ module Andromeda
         location = [path, line].compact.join(":")
         super(
           "#{location}: unsupported MDX expression `{#{source}}` -- only literals, " \
-          "`frontmatter.x` references, imported images, and comments are supported"
+          "`frontmatter.x` references, imported images and JSON, and comments are supported"
         )
       end
     end
@@ -92,6 +92,24 @@ module Andromeda
 
         location = [path, line].compact.join(":")
         super("#{location}: image `#{name}` imported from #{specifier.inspect} #{reason}")
+      end
+    end
+
+    # Raised when an expression reads a JSON import (`import data from
+    # './data.json'` then `{data.name}`) that cannot be loaded: the file is
+    # missing, lies outside the project, was not imported by a relative
+    # path, or is not valid JSON.
+    class InvalidDataImportError < Andromeda::Error
+      attr_reader :name, :specifier, :path, :line
+
+      def initialize(name, specifier, reason, path:, line:)
+        @name = name
+        @specifier = specifier
+        @path = path
+        @line = line
+
+        location = [path, line].compact.join(":")
+        super("#{location}: data `#{name}` imported from #{specifier.inspect} #{reason}")
       end
     end
 

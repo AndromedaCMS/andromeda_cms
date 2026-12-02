@@ -224,6 +224,68 @@ class ComponentsTest < Minitest::Test
     assert_equal [{ depth: 1, slug: "hi", text: "Hi" }], result.headings
   end
 
+  # --- JSON imports ---------------------------------------------------------
+
+  def data_entry_path
+    Rails.root.join("app/content/blog/with-data/index.mdx").to_s
+  end
+
+  def render_with_data(body, import: 'import data from "./data.json"')
+    tree = Andromeda::Parser.parse("#{import}\n\n#{body}\n", mdx: true)
+    components = Andromeda::Components.new(tree: tree, path: data_entry_path, content_root: Content::Post.base_dir)
+    Andromeda::Renderer.new(components: components).render(tree).html
+  end
+
+  def test_json_import_is_evaluated_in_the_body
+    assert_includes render_with_data("{data.name}"), "from-json"
+  end
+
+  def test_json_import_is_evaluated_in_an_html_attribute
+    assert_includes render_with_data("<a href={data.links.home}>l</a>"), '<a href="/home">l</a>'
+  end
+
+  def test_json_import_is_evaluated_in_a_component_prop
+    assert_includes render_with_data("<Badge label={data.name} />"), ">from-json</span>"
+  end
+
+  def test_missing_json_key_is_nil_not_an_error
+    assert_equal "", render_with_data("{data.missing}").strip
+  end
+
+  def test_named_json_import_is_not_evaluated
+    assert_raises(Andromeda::Components::UnsupportedExpressionError) do
+      render_with_data("{name}", import: 'import { name } from "./data.json"')
+    end
+  end
+
+  def test_json_import_that_does_not_exist_raises
+    error = assert_raises(Andromeda::Components::InvalidDataImportError) do
+      render_with_data("{data.name}", import: 'import data from "./nope.json"')
+    end
+    assert_includes error.message, "does not exist"
+  end
+
+  def test_json_import_outside_the_project_raises
+    error = assert_raises(Andromeda::Components::InvalidDataImportError) do
+      render_with_data("{data.name}", import: 'import data from "../../../../../../../../../../etc/x.json"')
+    end
+    assert_includes error.message, "resolves outside the project"
+  end
+
+  def test_json_import_by_a_non_relative_path_raises
+    error = assert_raises(Andromeda::Components::InvalidDataImportError) do
+      render_with_data("{data.name}", import: 'import data from "data.json"')
+    end
+    assert_includes error.message, "must be a relative path"
+  end
+
+  def test_invalid_json_import_raises
+    error = assert_raises(Andromeda::Components::InvalidDataImportError) do
+      render_with_data("{data.name}", import: 'import data from "./broken.json"')
+    end
+    assert_includes error.message, "is not valid JSON"
+  end
+
   # --- props: imported images ------------------------------------------------
 
   def image_entry_path

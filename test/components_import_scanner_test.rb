@@ -49,6 +49,17 @@ class ComponentsImportScannerTest < Minitest::Test
     )
   end
 
+  def test_default_imports_leaves_out_named_imports
+    tree = Andromeda::Parser.parse(<<~MDX, mdx: true)
+      import data from './data.json'
+      import { name } from './other.json'
+
+      body
+    MDX
+
+    assert_equal({ "data" => "./data.json" }, Andromeda::Components::ImportScanner.default_imports(tree))
+  end
+
   def test_no_imports_returns_empty_hash
     assert_equal({}, scan("just a paragraph"))
   end

@@ -54,6 +54,19 @@ module Andromeda
         imports
       end
 
+      # @param tree [Hash] an mdast root node.
+      # @return [Hash{String => String}] only the default imports
+      #   (`import data from '...'`), name -> specifier. `scan` cannot tell
+      #   these apart from named ones, and for a JSON import that matters: a
+      #   default import binds the whole document, a named one a single key.
+      def default_imports(tree)
+        imports = {}
+        each_esm_source(tree) do |source|
+          source.scan(DEFAULT_IMPORT_RE) { |name, _quote, path| imports[name] = path }
+        end
+        imports
+      end
+
       # Walks the whole tree (not just `root.children`) so this keeps
       # working even if a future Sätteri version nests `mdxjsEsm` nodes
       # somewhere other than the top level; valid MDX only ever has them at
