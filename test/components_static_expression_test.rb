@@ -63,4 +63,14 @@ class ComponentsStaticExpressionTest < Minitest::Test
       StaticExpression.evaluate("frontmatter")
     end
   end
+
+  def test_template_literal_without_substitution_is_a_string
+    assert_equal "a\nb", StaticExpression.evaluate("`a\nb`")
+  end
+
+  def test_template_literal_with_substitution_raises
+    assert_raises(StaticExpression::UnsupportedExpressionError) do
+      StaticExpression.evaluate("`a ${b}`")
+    end
+  end
 end

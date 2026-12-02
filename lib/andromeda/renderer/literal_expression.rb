@@ -61,6 +61,7 @@ module Andromeda
           when "{" then parse_object
           when "[" then parse_array
           when '"', "'" then parse_string
+          when "`" then parse_template_literal
           else
             parse_keyword || parse_number || (raise Error, "unexpected #{@s[@i].inspect} at #{@i}")
           end
@@ -106,6 +107,34 @@ module Andromeda
 
               buf << unescape(@s[@i])
               @i += 1
+            else
+              buf << char
+              @i += 1
+            end
+          end
+        end
+
+        # A template literal with no `${...}` substitution is just a string
+        # (newlines included). One with a substitution needs a JS evaluator,
+        # so it is rejected like any other non-literal.
+        def parse_template_literal
+          @i += 1 # consume '`'
+          buf = +""
+          while true
+            raise Error, "unterminated template literal" if eof?
+
+            char = @s[@i]
+            if char == "`"
+              @i += 1
+              return buf
+            elsif char == "\\"
+              @i += 1
+              raise Error, "unterminated template literal" if eof?
+
+              buf << unescape(@s[@i])
+              @i += 1
+            elsif char == "$" && @s[@i + 1] == "{"
+              raise Error, "template substitution at #{@i}"
             else
               buf << char
               @i += 1

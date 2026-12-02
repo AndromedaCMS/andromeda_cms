@@ -318,7 +318,23 @@ module Andromeda
 
     def render_html_element(node, name)
       attrs = jsx_attributes(node).map { |key, value| html_attribute(key, value) }.join
-      "<#{name}#{attrs}>#{render_children(node)}</#{name}>"
+      "<#{name}#{attrs}>#{render_html_element_children(node, name)}</#{name}>"
+    end
+
+    # Elements whose content is raw text (JS/CSS), not HTML.
+    RAW_TEXT_ELEMENTS = %w[script style].freeze
+    EXPRESSION_TYPES = %w[mdxFlowExpression mdxTextExpression].freeze
+
+    # Inside <script>/<style>, a direct child expression's value is emitted
+    # unescaped, matching Astro's MDX output -- escaping `<` or `'` there
+    # would break the JS/CSS. Only direct children: anything nested (e.g. a
+    # `<p>` MDX wrapped around body text) keeps the normal escaping.
+    def render_html_element_children(node, name)
+      return render_children(node) unless RAW_TEXT_ELEMENTS.include?(name)
+
+      (node[:children] || []).map do |child|
+        EXPRESSION_TYPES.include?(child[:type]) ? render_expression(child, escape: false) : render_node(child)
+      end.join
     end
 
     def html_attribute(name, value)
@@ -360,13 +376,15 @@ module Andromeda
       end
     end
 
-    def render_expression(node)
+    # @param escape [Boolean] false only for raw-text elements
+    #   (<script>/<style>); see `render_html_element_children`.
+    def render_expression(node, escape: true)
       value = node[:value].to_s
       trimmed = value.strip
       return "" if trimmed.start_with?("/*") && trimmed.end_with?("*/")
 
       literal, matched = literal_expression(value)
-      return Renderer.escape_html(stringify_expression_value(literal)) if matched
+      return expression_output(literal, escape) if matched
 
       # The `Andromeda::Components` collaborator knows how to evaluate
       # `{frontmatter.x}` and raise a clear error for anything
@@ -380,10 +398,15 @@ module Andromeda
         position = node[:position] || {}
         start = position[:start] || {}
         evaluated = @components.evaluate_expression(value, line: start[:line], column: start[:column])
-        return Renderer.escape_html(stringify_expression_value(evaluated))
+        return expression_output(evaluated, escape)
       end
 
       "<!-- andromeda: unevaluated MDX expression: #{Renderer.escape_html(value)} -->"
+    end
+
+    def expression_output(value, escape)
+      text = stringify_expression_value(value)
+      escape ? Renderer.escape_html(text) : text
     end
 
     # Tries the same literal grammar `LiteralExpression` uses, but reports

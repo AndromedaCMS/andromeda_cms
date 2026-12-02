@@ -450,4 +450,30 @@ class RendererTest < Minitest::Test
     refute_includes out, "import Foo"
     assert_includes out, "body"
   end
+
+  # --- MDX: expressions inside <script>/<style> ---------------------------
+
+  def test_string_expression_inside_script_is_not_escaped
+    out = html(%q(<script>{"const a = 1; if (a < 2) console.log('ok')"}</script>), mdx: true)
+
+    assert_equal "<script>const a = 1; if (a < 2) console.log('ok')</script>", out.strip
+  end
+
+  def test_string_expression_inside_style_is_not_escaped
+    out = html(%q(<style>{"a > b { content: '&'; }"}</style>), mdx: true)
+
+    assert_equal "<style>a > b { content: '&'; }</style>", out.strip
+  end
+
+  def test_string_expression_outside_script_is_still_escaped
+    out = html(%q(<div>{"a < b & 'c'"}</div>), mdx: true)
+
+    assert_equal "<div>a &lt; b &amp; &#39;c&#39;</div>", out.strip
+  end
+
+  def test_template_literal_without_substitution_renders_as_string
+    out = html("<script>{`const a = {x:1}`}</script>", mdx: true)
+
+    assert_equal "<script>const a = {x:1}</script>", out.strip
+  end
 end
