@@ -193,6 +193,13 @@ module Andromeda
     #   case).
     def build_props(node)
       (node[:attributes] || []).each_with_object({}) do |attribute, props|
+        # Spread ({...p}): the spread value only exists in JS, so the props
+        # it carries cannot be known. An error rather than silently
+        # rendering the component without them.
+        if attribute[:type] == "mdxJsxExpressionAttribute"
+          position = node_position(node)
+          raise UnsupportedExpressionError.new(attribute[:value].to_s, path: @path, line: position[:line], column: position[:column])
+        end
         next unless attribute[:type] == "mdxJsxAttribute"
 
         key = self.class.underscore(attribute[:name]).to_sym

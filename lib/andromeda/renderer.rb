@@ -151,13 +151,19 @@ module Andromeda
       "<h#{depth} id=\"#{Renderer.escape_attr(slug)}\">#{render_children(node)}</h#{depth}>\n"
     end
 
-    # Only `text` nodes
-    # contribute characters; other leaf nodes (`html`, `break`, `inlineCode`,
-    # ...) contribute nothing even though they carry a `:value`, and other
-    # parent nodes (`emphasis`, `strong`, ...) contribute their descendant
-    # text nodes by recursing into `:children`.
+    # Only `text` nodes and MDX expressions (by their evaluated value, as
+    # Astro slugs the rendered text) contribute characters; other leaf nodes
+    # (`html`, `break`, `inlineCode`, ...) contribute nothing even though
+    # they carry a `:value`, and other parent nodes (`emphasis`, `strong`,
+    # ...) contribute their descendant text nodes by recursing into
+    # `:children`.
     def heading_text(node)
       return node[:value].to_s if node[:type] == "text"
+
+      if EXPRESSION_TYPES.include?(node[:type])
+        value = expression_value(node)
+        return value == UNEVALUATED ? "" : stringify_expression_value(value)
+      end
 
       (node[:children] || []).map { |child| heading_text(child) }.join
     end
@@ -317,7 +323,7 @@ module Andromeda
     end
 
     def render_html_element(node, name)
-      attrs = jsx_attributes(node).map { |key, value| html_attribute(key, value) }.join
+      attrs = jsx_attributes(node, evaluate: true).map { |key, value| html_attribute(key, value) }.join
       "<#{name}#{attrs}>#{render_html_element_children(node, name)}</#{name}>"
     end
 
@@ -345,46 +351,73 @@ module Andromeda
       end
     end
 
+    # @param evaluate [Boolean] true for a plain HTML element: an expression
+    #   that is not a literal goes to the components collaborator's
+    #   `evaluate_expression` (`frontmatter.x`, else an error), the same as
+    #   a body expression, and a spread is an error. False for a component
+    #   tag, whose real props `Andromeda::Components#build_props` computes
+    #   from the node itself (it also knows imported images); this hash is
+    #   only what the collaborator's `#render` is handed.
     # @return [Hash{String => Object}] attribute name -> evaluated value.
-    #   Values are already evaluated where they are literals; a
+    #   Without `evaluate`, or without a collaborator that evaluates, a
     #   non-literal expression's raw source string is used as a fallback
     #   (see `LiteralExpression`).
-    def jsx_attributes(node)
+    def jsx_attributes(node, evaluate: false)
+      evaluate &&= @components.respond_to?(:evaluate_expression)
       (node[:attributes] || []).each_with_object({}) do |attribute, out|
         case attribute[:type]
         when "mdxJsxAttribute"
-          out[attribute[:name]] = jsx_attribute_value(attribute[:value])
+          out[attribute[:name]] = jsx_attribute_value(attribute[:value], node, evaluate)
         when "mdxJsxExpressionAttribute"
-          # Spread ({...props}): expanding it needs a bound `props` value,
-          # which does not exist until the components collaborator resolves
-          # imports/frontmatter bindings. Skipped rather than raised so the
-          # component still
-          # renders with its explicit props in the meantime.
-          next
+          # Spread ({...props}): its value only exists in JS, so it cannot
+          # be expanded. `evaluate_expression` raises for it rather than the
+          # attributes silently going missing.
+          evaluate_with_components(attribute[:value].to_s, node) if evaluate
         end
       end
     end
 
-    def jsx_attribute_value(value)
+    def jsx_attribute_value(value, node, evaluate)
       case value
       when nil then true # bare boolean prop: <Toggle enabled />
       when String then value
       when Hash
-        value[:type] == "mdxJsxAttributeValueExpression" ? LiteralExpression.evaluate(value[:value]) : value
+        return value unless value[:type] == "mdxJsxAttributeValueExpression"
+        return LiteralExpression.evaluate(value[:value]) unless evaluate
+
+        literal, matched = literal_expression(value[:value].to_s)
+        matched ? literal : evaluate_with_components(value[:value].to_s, node)
       else
         value
       end
     end
 
+    def evaluate_with_components(source, node)
+      position = node[:position] || {}
+      start = position[:start] || {}
+      @components.evaluate_expression(source, line: start[:line], column: start[:column])
+    end
+
     # @param escape [Boolean] false only for raw-text elements
     #   (<script>/<style>); see `render_html_element_children`.
     def render_expression(node, escape: true)
+      value = expression_value(node)
+      return expression_output(value, escape) unless value == UNEVALUATED
+
+      "<!-- andromeda: unevaluated MDX expression: #{Renderer.escape_html(node[:value].to_s)} -->"
+    end
+
+    UNEVALUATED = Object.new.freeze
+
+    # @return [Object] the expression's value, or `UNEVALUATED` when there
+    #   is no collaborator to evaluate a non-literal with.
+    def expression_value(node)
       value = node[:value].to_s
       trimmed = value.strip
       return "" if trimmed.start_with?("/*") && trimmed.end_with?("*/")
 
       literal, matched = literal_expression(value)
-      return expression_output(literal, escape) if matched
+      return literal if matched
 
       # The `Andromeda::Components` collaborator knows how to evaluate
       # `{frontmatter.x}` and raise a clear error for anything
@@ -394,14 +427,9 @@ module Andromeda
       # (e.g. a test double that only implements `#render`), fall back to
       # a visible marker rather than raising, so plain
       # Markdown/MDX rendering still works without wiring one up.
-      if @components.respond_to?(:evaluate_expression)
-        position = node[:position] || {}
-        start = position[:start] || {}
-        evaluated = @components.evaluate_expression(value, line: start[:line], column: start[:column])
-        return expression_output(evaluated, escape)
-      end
+      return evaluate_with_components(value, node) if @components.respond_to?(:evaluate_expression)
 
-      "<!-- andromeda: unevaluated MDX expression: #{Renderer.escape_html(value)} -->"
+      UNEVALUATED
     end
 
     def expression_output(value, escape)
@@ -412,9 +440,9 @@ module Andromeda
     # Tries the same literal grammar `LiteralExpression` uses, but reports
     # whether the whole source parsed as a literal instead of silently
     # handing back the original string on failure -- unlike
-    # `LiteralExpression.evaluate` (kept as-is for attribute values, whose
-    # existing callers/tests rely on "fall back to raw source" rather than
-    # raising or marking).
+    # `LiteralExpression.evaluate` (kept as-is for component attribute
+    # values, whose existing callers/tests rely on "fall back to raw source"
+    # rather than raising or marking).
     def literal_expression(source)
       parser = LiteralExpression::Parser.new(source)
       value = parser.parse_value
@@ -424,9 +452,12 @@ module Andromeda
       [nil, false]
     end
 
+    # As JSX renders a child: `null`/`undefined`/`false` render nothing,
+    # and an array renders its elements one after another.
     def stringify_expression_value(value)
       case value
-      when nil then ""
+      when nil, false then ""
+      when Array then value.map { |element| stringify_expression_value(element) }.join
       else value.to_s
       end
     end

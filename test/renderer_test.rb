@@ -444,6 +444,18 @@ class RendererTest < Minitest::Test
     assert_includes out, "1 + 1"
   end
 
+  def test_null_false_and_undefined_expressions_render_nothing
+    out = html("[{null}][{false}][{undefined}][{0}][{true}]", mdx: true)
+
+    assert_equal "<p>[][][][0][true]</p>", out.strip
+  end
+
+  def test_array_expression_renders_its_elements_without_separators
+    out = html('{["a", null, false, "b", 1]}', mdx: true)
+
+    assert_equal "ab1", out.strip
+  end
+
   def test_esm_import_is_not_rendered
     out = html("import Foo from \"./foo.astro\"\n\nbody", mdx: true)
 

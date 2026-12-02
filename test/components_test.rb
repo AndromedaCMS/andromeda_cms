@@ -172,6 +172,58 @@ class ComponentsTest < Minitest::Test
     assert_includes error.message, "app/content/blog/x.mdx:3"
   end
 
+  def test_false_literal_prop
+    out = render_mdx("<Toggle enabled={false} />")
+    refute_includes out, "ON"
+  end
+
+  def test_spread_prop_raises_instead_of_dropping_the_props
+    error = assert_raises(Andromeda::Components::UnsupportedExpressionError) do
+      render_mdx("export const p = { label: \"x\" }\n\n<Badge {...p} />\n", path: "app/content/blog/x.mdx")
+    end
+
+    assert_equal "...p", error.source
+    assert_equal 3, error.line
+  end
+
+  # --- HTML elements: attribute expressions -----------------------------------
+
+  def test_html_attribute_frontmatter_reference_is_evaluated
+    out = render_mdx("<a href={frontmatter.url}>l</a>", frontmatter: { url: "/from-fm" })
+    assert_includes out, '<a href="/from-fm">l</a>'
+  end
+
+  def test_html_attribute_literal_is_evaluated
+    out = render_mdx('<a href={"/x"} hidden={false}>l</a>')
+    assert_includes out, '<a href="/x">l</a>'
+  end
+
+  def test_html_attribute_non_literal_expression_raises
+    error = assert_raises(Andromeda::Components::UnsupportedExpressionError) do
+      render_mdx('<a href={"/x" + "/y"}>l</a>', path: "app/content/blog/x.mdx")
+    end
+
+    assert_equal '"/x" + "/y"', error.source
+    assert_equal 1, error.line
+  end
+
+  def test_html_attribute_spread_raises
+    assert_raises(Andromeda::Components::UnsupportedExpressionError) do
+      render_mdx("export const p = { id: \"x\" }\n\n<div {...p}>d</div>\n")
+    end
+  end
+
+  # --- headings ---------------------------------------------------------------
+
+  def test_heading_id_and_text_come_from_the_evaluated_expression
+    tree = Andromeda::Parser.parse("# {frontmatter.title}\n", mdx: true)
+    components = Andromeda::Components.new(tree: tree, path: "app/content/blog/test.mdx", frontmatter: { title: "Hi" })
+    result = Andromeda::Renderer.new(components: components).render(tree)
+
+    assert_includes result.html, '<h1 id="hi">Hi</h1>'
+    assert_equal [{ depth: 1, slug: "hi", text: "Hi" }], result.headings
+  end
+
   # --- props: imported images ------------------------------------------------
 
   def image_entry_path

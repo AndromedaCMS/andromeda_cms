@@ -63,12 +63,19 @@ module Andromeda
           when '"', "'" then parse_string
           when "`" then parse_template_literal
           else
-            parse_keyword || parse_number || (raise Error, "unexpected #{@s[@i].inspect} at #{@i}")
+            matched, value = parse_keyword
+            return value if matched
+
+            parse_number || (raise Error, "unexpected #{@s[@i].inspect} at #{@i}")
           end
         end
 
+        KEYWORDS = { "true" => true, "false" => false, "null" => nil, "undefined" => nil }.freeze
+
+        # @return [Array(Boolean, Object)] whether a keyword was read, and its
+        #   value -- a pair, because `false`/`nil` are themselves values.
         def parse_keyword
-          %w[true false null undefined].each do |word|
+          KEYWORDS.each do |word, value|
             next unless @s[@i, word.length] == word
             # Guard against matching a prefix of a longer identifier, e.g.
             # `truest` should not parse as `true` followed by garbage.
@@ -76,9 +83,9 @@ module Andromeda
             next if after && after.match?(IDENTIFIER_CHAR)
 
             @i += word.length
-            return { "true" => true, "false" => false, "null" => nil, "undefined" => nil }[word]
+            return [true, value]
           end
-          nil
+          [false, nil]
         end
 
         def parse_number
