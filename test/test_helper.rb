@@ -10,6 +10,18 @@ require_relative "dummy/config/environment"
 require "andromeda_cms"
 require "minitest/autorun"
 
+# The suite renders MDX with the Ruby renderer whatever is installed, so its
+# expectations do not depend on the machine; tests of the JavaScript path
+# (script_*_test.rb) pick a runtime themselves.
+Andromeda::Configuration.prepend(Module.new do
+  def initialize
+    super
+    @js_runtime = :none
+  end
+end)
+# The dummy app's boot already built the configuration.
+Andromeda.config.js_runtime = :none
+
 module ParserAssertions
   # Recursively strips `:position` so structural assertions don't have to
   # hardcode line/column/offset for every node; position itself has its own

@@ -60,14 +60,7 @@ module Andromeda
     #   should go through `#build_collection` instead of calling this
     #   directly in a loop.
     def convert(entry)
-      mdx = Andromeda::Parser.mdx?(entry.file_path)
-      tree = Andromeda::Parser.parse(entry.body, mdx: mdx, path: entry.file_path)
-      result = Andromeda::BuildContext.converting("#{entry.collection}/#{entry.id}") do
-        Andromeda::Renderer.new(
-          components: components_for(entry, tree),
-          image_resolver: image_resolver_for(entry)
-        ).render(tree)
-      end
+      result = Andromeda::BuildContext.converting("#{entry.collection}/#{entry.id}") { render(entry) }
 
       payload = {
         id: entry.id,
@@ -245,6 +238,44 @@ module Andromeda
       BuildResult.new(collection: entry_class.collection_name, converted: payloads.size, errors: errors, entries: entries)
     end
 
+    # MDX runs as JavaScript when a runtime is available (Andromeda::Script);
+    # otherwise, and for Markdown, the Ruby renderer converts it.
+    def render(entry)
+      runtime = Andromeda::Parser.mdx?(entry.file_path) && Andromeda::Script.runtime
+      return script_document(entry).render(runtime) if runtime
+
+      tree = Andromeda::Parser.parse(entry.body, mdx: Andromeda::Parser.mdx?(entry.file_path), path: entry.file_path)
+      Andromeda::Renderer.new(
+        components: components_for(entry, tree),
+        image_resolver: image_resolver_for(entry)
+      ).render(tree)
+    end
+
+    def script_document(entry)
+      base_dir = Andromeda::Registry[entry.collection]&.base_dir
+      Andromeda::Script::Document.new(
+        source: entry.body,
+        path: entry.file_path,
+        frontmatter: raw_frontmatter(entry),
+        content_root: base_dir,
+        image_resolver: image_resolver_for(entry),
+        components: lambda { |imports|
+          Andromeda::Components.new(
+            imports: imports, path: entry.file_path, view: nil, frontmatter: entry.data, content_root: base_dir
+          )
+        }
+      )
+    end
+
+    # MDX's `frontmatter` is the frontmatter as written, as in Astro, not the
+    # schema's coerced `data`; the source is read again for it. An entry
+    # without a readable source (built in memory) falls back to `data`.
+    def raw_frontmatter(entry)
+      return entry.data unless entry.file_path && File.file?(entry.file_path)
+
+      Andromeda::Frontmatter.parse(File.read(entry.file_path), path: entry.file_path).first
+    end
+
     # What the stored HTML depends on besides the entry's own source.
     # Component partials are rendered into the HTML at conversion time, so
     # without this an edited partial would keep serving the old markup until
@@ -257,7 +288,10 @@ module Andromeda
 
         [file, File.mtime(file).to_r, File.size(file)].join(":")
       end
-      Digest::SHA256.hexdigest([Andromeda::VERSION, Andromeda.config.highlight_theme, *partials].join("\n"))
+      # Whether MDX ran as JavaScript changes the HTML too.
+      Digest::SHA256.hexdigest(
+        [Andromeda::VERSION, Andromeda.config.highlight_theme, Andromeda::Script.runtime_name, *partials].join("\n")
+      )
     end
 
     def production?

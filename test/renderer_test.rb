@@ -321,12 +321,68 @@ class RendererTest < Minitest::Test
     assert_equal "Hello World there", result.headings.first[:text]
   end
 
+  def test_heading_text_includes_inline_code_as_astro_slugs_it
+    result = render("## `create()`\n\n## Setting up `@astrojs/rss`\n")
+
+    assert_equal [{ depth: 2, slug: "create", text: "create()" },
+                  { depth: 2, slug: "setting-up-astrojsrss", text: "Setting up @astrojs/rss" }], result.headings
+    assert_includes result.html, %(<h2 id="create"><code>create()</code></h2>)
+  end
+
+  # --- lists -------------------------------------------------------------------
+
+  def test_one_spread_item_makes_the_whole_list_loose
+    html = render("1. one\n2. two\n\n   more\n3. three\n").html
+
+    assert_includes html, "<li><p>one</p>"
+    assert_includes html, "<li><p>two</p>"
+    assert_includes html, "<li><p>three</p>"
+  end
+
+  def test_a_list_without_spread_items_stays_tight
+    html = render("- one\n- two\n  - nested\n").html
+
+    assert_includes html, "<li>one</li>"
+    refute_includes html, "<p>"
+  end
+
+  # --- links -------------------------------------------------------------------
+
+  def test_link_urls_are_percent_encoded_as_astro_writes_them
+    html = render("[a](#diseño-de-página) [b](<a b?q=[1]&r=%20>) [c](/plain/path#x)").html
+
+    assert_includes html, %(<a href="#dise%C3%B1o-de-p%C3%A1gina">a</a>)
+    assert_includes html, %(<a href="a%20b?q=%5B1%5D&amp;r=%20">b</a>)
+    assert_includes html, %(<a href="/plain/path#x">c</a>)
+  end
+
+  def test_reference_link_urls_are_percent_encoded_too
+    html = render("[a][r]\n\n[r]: #fußzeile\n").html
+
+    assert_includes html, %(<a href="#fu%C3%9Fzeile">a</a>)
+  end
+
   def test_headings_match_the_ids_actually_emitted_in_the_html
     result = render("# First\n\n# First\n\n## Second\n")
 
     result.headings.each do |heading|
       assert_includes result.html, "id=\"#{heading[:slug]}\""
     end
+  end
+
+  # --- MDX: void elements ----------------------------------------------------
+
+  def test_a_childless_void_jsx_element_is_self_closed
+    html = render("a<br />b\n\n<hr/>\n\n<input value=\"1\" />\n", mdx: true).html
+
+    assert_includes html, "a<br/>b"
+    assert_includes html, "<hr/>"
+    assert_includes html, %(<input value="1"/>)
+    refute_includes html, "</br>"
+  end
+
+  def test_a_void_jsx_element_with_children_keeps_them
+    assert_includes render("<br>kept</br>\n", mdx: true).html, "<br>kept</br>"
   end
 
   # --- MDX: components -------------------------------------------------------

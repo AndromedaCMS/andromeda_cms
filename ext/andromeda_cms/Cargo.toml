@@ -12,7 +12,21 @@ magnus = "0.8"
 # Sätteri is the Markdown/MDX engine Astro 7 uses by default, so parsing here
 # matches what the content author saw in Astro. It is pre-1.0: versions are
 # pinned and a corpus regression test guards upgrades.
-satteri-ast = "0.5"
-satteri-arena = "0.3"
+satteri-ast = "0.6"
+satteri-arena = "0.4"
 satteri-pulldown-cmark = "0.6"
+# Compiles a whole MDX file into one ES module, as Astro 7 does
+# (`@astrojs/markdown-satteri` calls the same crate's `mdxToJs`).
+satteri-mdxjs = "0.3"
+# The oxc version satteri-mdxjs is built on, so one copy is compiled in.
+# Used to rewrite imports/exports by their AST and to strip TypeScript from
+# imported `.ts` files.
+oxc_allocator = "0.121"
+oxc_ast = "0.121"
+oxc_codegen = "0.121"
+oxc_diagnostics = "0.121"
+oxc_parser = "0.121"
+oxc_semantic = "0.121"
+oxc_span = "0.121"
+oxc_transformer = "0.121"
 serde_json = "1"

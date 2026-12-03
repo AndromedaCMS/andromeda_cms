@@ -20,8 +20,9 @@ class PipelineTest < Minitest::Test
 
     attr_reader :tree, :path, :frontmatter, :calls
 
-    def initialize(tree:, path: nil, view: nil, frontmatter: {}, content_root: nil)
+    def initialize(tree: nil, path: nil, view: nil, frontmatter: {}, content_root: nil, imports: nil)
       @tree = tree
+      @imports = imports
       @path = path
       @view = view
       @frontmatter = frontmatter
@@ -32,6 +33,11 @@ class PipelineTest < Minitest::Test
     def render(name, attrs, children_html, node)
       @calls << Call.new(name, attrs, children_html, node)
       "<stub name=\"#{name}\">#{children_html}</stub>"
+    end
+
+    # The JavaScript path's entry point (Andromeda::Script::Document).
+    def render_call(name, props, content_html, _slots_html)
+      render(name, props, content_html, nil)
     end
   end
 
@@ -122,6 +128,37 @@ class PipelineTest < Minitest::Test
     assert_equal "Callout", call.name
     assert_equal "tip", call.attrs["type"]
     assert_includes payload[:html], '<stub name="Callout">'
+  end
+
+  def test_convert_runs_mdx_as_javascript_when_a_runtime_is_available
+    runtime = %i[mini_racer node].find { |name| Andromeda::Script::RUNTIMES.fetch(name).available? }
+    skip "no JavaScript runtime is installed" unless runtime
+
+    with_js_runtime(runtime) do
+      payload = pipeline.convert(with_component_entry)
+
+      call = StubComponents.last_instance.calls.first
+      assert_equal "Callout", call.name
+      assert_equal({ "type" => "tip" }, call.attrs)
+      assert_includes payload[:html], '<h2 id="section">Section</h2>'
+      assert_includes payload[:html], '<stub name="Callout">Rendered inside the body.</stub>'
+    end
+  end
+
+  def test_convert_keeps_markdown_on_the_ruby_renderer_with_a_runtime
+    runtime = %i[mini_racer node].find { |name| Andromeda::Script::RUNTIMES.fetch(name).available? }
+    skip "no JavaScript runtime is installed" unless runtime
+
+    with_js_runtime(runtime) { assert_includes pipeline.convert(hello_world_entry)[:html], "Hello World" }
+  end
+
+  def with_js_runtime(name)
+    previous = Andromeda.config.js_runtime
+    Andromeda.config.js_runtime = name
+    yield
+  ensure
+    Andromeda.config.js_runtime = previous
+    Andromeda::Script.reset!
   end
 
   def test_convert_never_touches_components_for_plain_markdown

@@ -30,7 +30,17 @@ pub fn syntax_error(
     let index = LineIndex::from_source(source);
     let mut cursor = index.cursor();
     let (line, column) = cursor.offset_to_line_col(offset as u32);
+    syntax_error_at(ruby, line as usize, column as usize, message)
+}
 
+/// Builds an `Andromeda::SyntaxError` for an error that already carries its
+/// 1-based line and column (the MDX compiler reports them itself).
+pub fn syntax_error_at(
+    ruby: &Ruby,
+    line: usize,
+    column: usize,
+    message: &str,
+) -> Result<Error, Error> {
     let class: ExceptionClass = ruby.eval("Andromeda::SyntaxError")?;
     let exception =
         class.new_instance((message, kwargs!(ruby, "line" => line, "column" => column)))?;
@@ -49,7 +59,12 @@ pub fn parser_error(ruby: &Ruby, payload: &(dyn Any + Send)) -> Result<Error, Er
         .map(|s| s.to_string())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .unwrap_or_else(|| "the native Markdown/MDX parser panicked".to_string());
+    internal_error(ruby, &message)
+}
 
+/// Builds an `Andromeda::ParserError`: a failure of the native layer itself,
+/// not of the content.
+pub fn internal_error(ruby: &Ruby, message: &str) -> Result<Error, Error> {
     let class: ExceptionClass = ruby.eval("Andromeda::ParserError")?;
-    Ok(Error::new(class, message))
+    Ok(Error::new(class, message.to_string()))
 }

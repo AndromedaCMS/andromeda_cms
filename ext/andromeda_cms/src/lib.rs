@@ -11,9 +11,13 @@
 //! having to hold the GVL while walking the arena).
 
 mod errors;
+mod esm;
+mod hast_pass;
+mod mdxjs;
 mod nodes;
 
 use magnus::{function, prelude::*, Error, Ruby};
+use satteri_arena::{Arena, Mdast};
 use satteri_pulldown_cmark::{Options, DEFAULT_OPTIONS};
 use std::panic;
 
@@ -61,6 +65,15 @@ fn options_for(mdx: bool) -> Options {
     }
 }
 
+/// Parse options for compiling MDX to JavaScript: `options_for(true)`
+/// without math. Astro's MDX leaves `$...$` as text (Sätteri's `math`
+/// feature is off unless configured), while the Rust crate's
+/// `DEFAULT_OPTIONS` turns it on. The Ruby renderer keeps math, so its
+/// existing output does not change.
+fn script_options() -> Options {
+    options_for(true).difference(Options::ENABLE_MATH)
+}
+
 /// `Andromeda::Parser.native_parse(source, mdx)` -> mdast JSON string.
 ///
 /// Ruby-facing errors: `Andromeda::SyntaxError` (source could not be parsed,
@@ -101,14 +114,17 @@ fn overlong_delimiter_run(source: &str) -> Option<usize> {
     None
 }
 
-fn rb_native_parse(ruby: &Ruby, source: String, mdx: bool) -> Result<String, Error> {
-    if let Some(offset) = overlong_delimiter_run(&source) {
+/// Parses `source` into an mdast arena, rejecting what could not be
+/// converted safely: an unparseable source, a panic inside Sätteri, or
+/// nesting past `MAX_DEPTH`.
+fn parse_checked(ruby: &Ruby, source: &str, options: Options) -> Result<Arena<Mdast>, Error> {
+    if let Some(offset) = overlong_delimiter_run(source) {
         let message = format!("a run of more than {MAX_DELIMITER_RUN} `*` or `_` characters is nested too deeply to parse");
-        return Err(errors::syntax_error(ruby, &source, offset, &message)?);
+        return Err(errors::syntax_error(ruby, source, offset, &message)?);
     }
 
     let parsed = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-        satteri_pulldown_cmark::parse(&source, options_for(mdx))
+        satteri_pulldown_cmark::parse(source, options)
     }));
 
     let (arena, mdx_errors) = match parsed {
@@ -119,18 +135,99 @@ fn rb_native_parse(ruby: &Ruby, source: String, mdx: bool) -> Result<String, Err
     };
 
     if let Some((offset, message)) = mdx_errors.first() {
-        return Err(errors::syntax_error(ruby, &source, *offset, message)?);
+        return Err(errors::syntax_error(ruby, source, *offset, message)?);
     }
 
     if let Some(id) = nodes::first_node_deeper_than(&arena, 0, MAX_DEPTH) {
         let offset = arena.get_node(id).start_offset as usize;
         let message = format!("content is nested more than {MAX_DEPTH} levels deep");
-        return Err(errors::syntax_error(ruby, &source, offset, &message)?);
+        return Err(errors::syntax_error(ruby, source, offset, &message)?);
     }
 
+    Ok(arena)
+}
+
+fn rb_native_parse(ruby: &Ruby, source: String, mdx: bool) -> Result<String, Error> {
+    let arena = parse_checked(ruby, &source, options_for(mdx))?;
     let json = nodes::node_to_json(&arena, 0);
     serde_json::to_string(&json)
         .map_err(|e| Error::new(ruby.exception_runtime_error(), e.to_string()))
+}
+
+/// Runs `f`, turning a panic into `Andromeda::ParserError` (Sätteri and oxc
+/// are both pre-1.0; see `parse_checked`).
+fn catching_panics<T>(ruby: &Ruby, f: impl FnOnce() -> T) -> Result<T, Error> {
+    panic::catch_unwind(panic::AssertUnwindSafe(f))
+        .or_else(|payload| Err(errors::parser_error(ruby, payload.as_ref())?))
+}
+
+/// `Andromeda::Compiler.native_compile_mdx(source, frontmatter_json)` ->
+/// JSON of `{code, imports, exports, headings, code_blocks, images}`: the
+/// MDX body (frontmatter already removed) as one module, rewritten by
+/// `esm::rewrite`, plus what `hast_pass` collected. `code` reads
+/// `frontmatter` as a free variable and `andromeda/jsx-runtime` through
+/// `__import`.
+///
+/// Ruby-facing errors: `Andromeda::SyntaxError` (with line/column) or
+/// `Andromeda::ParserError` (a panic).
+fn rb_native_compile_mdx(
+    ruby: &Ruby,
+    source: String,
+    frontmatter_json: String,
+) -> Result<String, Error> {
+    let frontmatter: serde_json::Value = serde_json::from_str(&frontmatter_json).map_err(|e| {
+        Error::new(
+            ruby.exception_arg_error(),
+            format!("frontmatter is not JSON: {e}"),
+        )
+    })?;
+    let source = mdxjs::expand_tabs(&source);
+    let arena = parse_checked(ruby, &source, script_options())?;
+    let (program, collected) = catching_panics(ruby, || mdxjs::compile(&arena, &frontmatter))?
+        .or_else(|e| Err(errors::syntax_error_at(ruby, e.line, e.column, &e.message)?))?;
+    // The compiler's own output failing to parse is a bug, not the author's
+    // mistake, so it is reported as a ParserError.
+    let module = catching_panics(ruby, || esm::rewrite(&program))?.or_else(|e| {
+        Err(errors::internal_error(
+            ruby,
+            &format!("compiled MDX did not parse: {}", e.message),
+        )?)
+    })?;
+    let mut json = module.to_json();
+    if let (Some(out), serde_json::Value::Object(found)) =
+        (json.as_object_mut(), collected.into_json())
+    {
+        out.extend(found);
+    }
+    Ok(json.to_string())
+}
+
+/// `Andromeda::Compiler.native_compile_module(source, filename)` -> JSON of
+/// `{code, imports, exports}` for an imported `.js`/`.ts` file: TypeScript
+/// is stripped first (`filename`'s extension decides), then the module is
+/// rewritten like compiled MDX.
+fn rb_native_compile_module(
+    ruby: &Ruby,
+    source: String,
+    filename: String,
+) -> Result<String, Error> {
+    let module = catching_panics(ruby, || {
+        let js = esm::strip_types(&source, &filename)?;
+        esm::rewrite(&js)
+    })?;
+    // An error offset points into the original source: TypeScript errors
+    // come from parsing it, and the stripped output that `rewrite` parses
+    // is printed by oxc itself, so it fails only on plain JavaScript files,
+    // which pass through stripping unchanged.
+    let module = module.or_else(|e| {
+        Err(errors::syntax_error(
+            ruby,
+            &source,
+            e.offset.min(source.len()),
+            &e.message,
+        )?)
+    })?;
+    Ok(module.to_json().to_string())
 }
 
 #[magnus::init]
@@ -139,5 +236,11 @@ fn init(ruby: &Ruby) -> Result<(), Error> {
     let parser = namespace.define_module("Parser")?;
     parser.define_singleton_method("backend", function!(parser_backend, 0))?;
     parser.define_singleton_method("native_parse", function!(rb_native_parse, 2))?;
+    let compiler = namespace.define_module("Compiler")?;
+    compiler.define_singleton_method("native_compile_mdx", function!(rb_native_compile_mdx, 2))?;
+    compiler.define_singleton_method(
+        "native_compile_module",
+        function!(rb_native_compile_module, 2),
+    )?;
     Ok(())
 }

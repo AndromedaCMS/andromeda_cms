@@ -38,6 +38,16 @@ module Andromeda
     # `Rails.env` at boot, so a real app never relies on this default.
     attr_accessor :mode
 
+    # Which JavaScript runtime runs MDX (see Andromeda::Script): `:auto`
+    # (mini_racer when the application bundles it, else Node when `node`
+    # runs, else none), `:mini_racer`, `:node`, or `:none`. Without a
+    # runtime, MDX renders through the Ruby renderer, which evaluates only
+    # literals, `frontmatter.x` and JSON imports.
+    attr_accessor :js_runtime
+
+    # The Node executable the `:node` runtime starts.
+    attr_accessor :node_path
+
     # The boundary an image path may not escape, and the base every relative
     # path is resolved against. Defaults to the Rails root at boot; settable
     # so a non-Rails script (or a test importing into a scratch directory)
@@ -63,6 +73,8 @@ module Andromeda
       @build_path = ".andromeda"
       @highlight_theme = "github.dark"
       @mode = :development
+      @js_runtime = :auto
+      @node_path = "node"
     end
 
     # Entry classes live under the namespace, mirroring Rails' own mapping of

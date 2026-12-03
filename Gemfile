@@ -20,3 +20,8 @@ gem "railties", rails_requirement
 # Images referenced from content are published through the asset pipeline
 # (Q-10), so the dummy app needs the same pipeline a real Rails 8 app has.
 gem "propshaft", ">= 1.0"
+# MDX runs as JavaScript on mini_racer or Node (Andromeda::Script). The gem
+# leaves mini_racer to the application, so it is a development dependency
+# here, for the suite to cover that runtime too. It needs Ruby 3.3+; on 3.2
+# the suite covers Node alone.
+gem "mini_racer", "~> 0.22" if RUBY_VERSION >= "3.3"

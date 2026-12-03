@@ -199,6 +199,74 @@ the spot. Component HTML is rendered once at build time
 and stored, so `andromeda_image_url` emits a placeholder there that
 `andromeda_content` turns into the digest-stamped URL when the page is served.
 
+### JavaScript in MDX
+
+With a JavaScript runtime available, MDX runs as JavaScript, as it does in
+Astro: expressions, `export const`/`export function`, top-level `await`, and
+imports of `.js`, `.ts`, `.json` (default and named), images, and any file
+with `?raw`.
+
+```mdx
+import { formatPrice } from '../../lib/format.ts';
+import prices from './prices.json';
+export const total = prices.items.reduce((sum, item) => sum + item.price, 0);
+
+Total: {formatPrice(total)}
+
+<ul>{prices.items.map((item) => <li>{item.name}</li>)}</ul>
+```
+
+Two runtimes are supported, and the first one available is used:
+
+- [mini_racer](https://github.com/rubyjs/mini_racer) (V8 inside the Ruby
+  process): add `gem "mini_racer"` to the Gemfile. It needs Ruby 3.3+ and is
+  not available on native Windows.
+- [Node](https://nodejs.org/) 18+ on the `PATH`, run as one long-lived
+  process.
+
+V8 is not fork-safe by default. If MDX may be converted in a process that
+forks afterwards (Puma in cluster mode, Unicorn, Spring), switch mini_racer
+to its single-threaded mode in an initializer, before anything runs
+JavaScript (see mini_racer's
+[Fork Safety](https://github.com/rubyjs/mini_racer#fork-safety) notes).
+Andromeda disposes of each file's context once the file is rendered, so no
+context is left over for a fork to inherit.
+
+```ruby
+# config/initializers/mini_racer.rb
+MiniRacer::Platform.set_flags!(:single_threaded) if defined?(MiniRacer)
+```
+
+The Node runtime needs no setup for this: a forked process starts its own
+`node`.
+
+Pin one, or turn the feature off, in an initializer:
+
+```ruby
+Andromeda.configure do |config|
+  config.js_runtime = :node   # :auto (default), :mini_racer, :node or :none
+  config.node_path = "/usr/local/bin/node"  # default: "node"
+end
+```
+
+Values render as Astro renders them (`false`, `null` and `undefined` render
+nothing, arrays are joined, strings are escaped, `class:list` and style
+objects work). Components are still Rails partials: their props are the
+evaluated values, a JSX prop arrives as HTML, an imported image as an
+`Andromeda::Image`, and functions are dropped. Packages are not installed for
+Rails, so a package import may only bring in components (Starlight's
+`Card`); anything else from one is an error.
+
+Each file runs in a fresh JavaScript context with a 10-second limit, at build
+time only. The code in MDX runs with the runtime's reach: imports can read
+any file in the project, and with Node the code can reach the file system
+and the network too, since Node's `vm` is not a sandbox. Build only content
+whose authors you would trust with code.
+
+Without a runtime (or with `:none`), MDX goes through a Ruby renderer that
+evaluates literals, `{frontmatter.x}` and JSON imports, and reports anything
+else as an error rather than dropping it silently.
+
 ### Images
 
 Put an image next to the entry and reference it relatively:
@@ -292,9 +360,11 @@ rather than Shiki (same markup shape, approximate colours), and images are
 served by the asset pipeline rather than Astro's image service.
 
 Not supported: Astro's pages and routing, islands and `client:*` directives,
-remark/rehype plugins, and arbitrary JavaScript in MDX expressions (literals,
-including template literals without `${}`, `{frontmatter.x}` and comments are
-evaluated; anything else is an error rather than a silent drop). Inside
+remark/rehype plugins, and npm packages in MDX other than for components.
+Arbitrary JavaScript in MDX needs a JavaScript runtime (see
+[JavaScript in MDX](#javascript-in-mdx)); without one, literals (including
+template literals without `${}`), `{frontmatter.x}` and comments are
+evaluated, and anything else is an error rather than a silent drop. Inside
 `<script>` and `<style>`, an expression's string value is output unescaped, as
 Astro does.
 
