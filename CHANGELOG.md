@@ -5,6 +5,36 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.0] - 2026-12-04
+
+### Added
+
+- `Entry#raw_frontmatter` holds the frontmatter as written, before the
+  schema coerced it, for an entry the Loader built. MDX's `frontmatter`
+  comes from it instead of reading the source file a second time.
+
+### Changed
+
+- `andromeda:build` writes a collection's `_index.json` once, after its
+  last entry, instead of rewriting it for every entry. The time a build
+  takes now grows with the number of entries rather than with its square:
+  on 1,110 files it went from 8.9s to 4.3s without a JavaScript runtime and
+  from 11.6s to 6.4s with mini_racer. A partial that reads the collection
+  being built through `index` sees the previous build's index until the
+  collection finishes.
+- The component partials are scanned once per build for the render key,
+  not once per entry.
+- The release workflow uses `actions/upload-artifact@v6`,
+  `actions/download-artifact@v7` and
+  `rubygems/configure-rubygems-credentials@v2.2.0`, which run on Node 24.
+
+### Fixed
+
+- A JSON or image import in MDX rendered without a collection's base
+  directory is checked against the entry's own directory. It used to be
+  checked against the imported file's directory, so a `../` chain out of
+  the project was reported as missing instead of refused.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added
@@ -464,6 +494,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generators: `andromeda:install`, `andromeda:collection`,
   `andromeda:component` and `andromeda:import_astro`.
 
+[0.12.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.12.0
 [0.11.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.11.0
 [0.10.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.10.0
 [0.9.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.9.0
