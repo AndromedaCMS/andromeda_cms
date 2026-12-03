@@ -17,6 +17,9 @@ class ComponentsTest < Minitest::Test
 
   def teardown
     Andromeda::Components.clear_registrations!
+    # A template compiled while a test had annotations on would keep them
+    # for every later test.
+    ActionView::LookupContext::DetailsKey.clear
   end
 
   def render_mdx(source, path: "app/content/blog/test.mdx", frontmatter: {})
@@ -508,6 +511,59 @@ class ComponentsTest < Minitest::Test
     ensure
       ActionView::Base.annotate_rendered_view_with_filenames = previous
     end
+  end
+
+  def test_the_view_annotation_setting_is_left_alone_while_rendering
+    previous = ActionView::Base.annotate_rendered_view_with_filenames
+    ActionView::Base.annotate_rendered_view_with_filenames = true
+    begin
+      out = render_mdx("<Card>hi</Card>")
+
+      assert ActionView::Base.annotate_rendered_view_with_filenames
+      refute_includes out, "<!-- BEGIN"
+      refute_includes out, "<!-- END"
+      assert_includes out, '<div class="card">hi</div>'
+    ensure
+      ActionView::Base.annotate_rendered_view_with_filenames = previous
+      ActionView::LookupContext::DetailsKey.clear
+    end
+  end
+
+  def test_no_annotations_leak_from_a_partial_that_was_already_compiled_with_them
+    previous = ActionView::Base.annotate_rendered_view_with_filenames
+    ActionView::LookupContext::DetailsKey.clear
+    ActionView::Base.annotate_rendered_view_with_filenames = true
+    begin
+      view = ApplicationController.renderer
+      annotated = view.render(partial: "content_components/card", locals: { content: "x" })
+      assert_includes annotated.to_s, "<!-- BEGIN", "the partial is compiled with annotations on"
+
+      out = render_mdx("<Card>hi</Card>")
+
+      refute_includes out, "<!-- BEGIN"
+      refute_includes out, "<!-- END"
+      assert_includes out, '<div class="card">hi</div>'
+    ensure
+      ActionView::Base.annotate_rendered_view_with_filenames = previous
+      # Templates compiled with annotations on stay cached; later tests render
+      # the same partials with the setting off.
+      ActionView::LookupContext::DetailsKey.clear
+    end
+  end
+
+  def test_a_components_path_with_a_trailing_slash_still_resolves_imports
+    previous = Andromeda.config.components_path
+    Andromeda.config.components_path = "app/views/content_components/"
+
+    out = render_mdx(<<~MDX)
+      import PrecedenceWidget from 'content_components/precedence_import'
+
+      <PrecedenceWidget />
+    MDX
+
+    assert_includes out, "IMPORT-WINS"
+  ensure
+    Andromeda.config.components_path = previous
   end
 
   # --- resolution: import paths stay inside app/views -----------------------

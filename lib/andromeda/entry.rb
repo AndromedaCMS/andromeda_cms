@@ -230,11 +230,9 @@ module Andromeda
       # removed file changes the path list, an edit changes mtime/size. Same
       # scheme as Andromeda::Pipeline#render_key uses for component partials.
       def source_signature
-        files = Dir.glob(pattern, base: base_dir).sort.filter_map do |relative|
-          file = File.join(base_dir, relative)
-          next unless File.file?(file)
-
-          [relative, File.mtime(file).to_r, File.size(file)].join(":")
+        root = File.expand_path(base_dir)
+        files = Andromeda::Loader.glob(root, pattern).map do |file|
+          [file.delete_prefix("#{root}#{File::SEPARATOR}"), File.mtime(file).to_r, File.size(file)].join(":")
         end
         Digest::SHA256.hexdigest(files.join("\n"))
       end

@@ -349,6 +349,34 @@ class SchemaTest < Minitest::Test
     end
   end
 
+  def test_image_that_is_not_an_image_is_a_problem
+    with_content_root do |root, entry_path|
+      File.write(File.join(root, "notes.txt"), "text")
+      result = image_schema.validate({ "cover" => "./notes.txt" }, entry_path: entry_path, content_root: root)
+
+      refute_predicate result, :valid?
+      assert_match(/is not an image/, result.problems.first.message)
+    end
+  end
+
+  def test_image_that_is_a_private_file_is_a_problem
+    with_content_root do |root, entry_path|
+      project = File.dirname(root)
+      FileUtils.mkdir_p(File.join(project, "config"))
+      File.write(File.join(project, "config/master.key"), "k")
+      previous = Andromeda.config.instance_variable_get(:@project_root)
+      Andromeda.config.project_root = project
+      begin
+        result = image_schema.validate({ "cover" => "../config/master.key" }, entry_path: entry_path, content_root: root)
+      ensure
+        Andromeda.config.project_root = previous
+      end
+
+      refute_predicate result, :valid?
+      assert_match(/private file/, result.problems.first.message)
+    end
+  end
+
   def test_image_without_context_is_a_problem_not_an_exception
     schema = image_schema
     result = schema.validate({ "cover" => "./cover.png" })

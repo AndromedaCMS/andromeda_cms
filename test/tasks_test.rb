@@ -251,4 +251,26 @@ class TasksTest < Minitest::Test
     FileUtils.rm_f(content_path(name))
     Content::Post.reload!
   end
+
+  # ---- Andromeda::Fix.fix_source ----
+
+  def test_fix_renames_only_real_top_level_yaml_keys
+    source = "---\ndescription: \"first line\nfooBar: x\n  end\"\npubDate: 2024-01-01\n---\nbody\n"
+
+    fixed, renames = Andromeda::Fix.fix_source(source)
+
+    assert_equal [%w[pubDate pub_date]], renames
+    assert_includes fixed, "fooBar: x"
+    assert_includes fixed, "pub_date: 2024-01-01"
+  end
+
+  def test_fix_renames_toml_keys_before_the_first_table_only
+    source = "+++\npubDate = 1\n[seo]\nogImage = 2\n+++\nbody\n"
+
+    fixed, renames = Andromeda::Fix.fix_source(source)
+
+    assert_equal [%w[pubDate pub_date]], renames
+    assert_includes fixed, "pub_date = 1"
+    assert_includes fixed, "ogImage = 2"
+  end
 end

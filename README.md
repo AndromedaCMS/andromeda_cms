@@ -259,9 +259,15 @@ Rails, so a package import may only bring in components (Starlight's
 
 Each file runs in a fresh JavaScript context with a 10-second limit, at build
 time only. The code in MDX runs with the runtime's reach: imports can read
-any file in the project, and with Node the code can reach the file system
+files in the project, and with Node the code can reach the file system
 and the network too, since Node's `vm` is not a sandbox. Build only content
 whose authors you would trust with code.
+
+Two things are kept from it. Imports (and images) cannot reach files under
+`config/`, dotfiles such as `.env`, or `.key` files. And Node starts with only
+`PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`, `LC_ALL` and `LC_CTYPE` from the
+environment, so code that reaches out of the `vm` context finds no secrets
+there.
 
 Without a runtime (or with `:none`), MDX goes through a Ruby renderer that
 evaluates literals, `{frontmatter.x}` and JSON imports, and reports anything
@@ -345,6 +351,16 @@ prints what still needs a human. `--dry-run` shows the plan without writing.
 
 Astro's own [`examples/blog`](https://github.com/withastro/astro/tree/main/examples/blog)
 imports and renders unchanged; that is a test in this repository.
+
+Imported content is trusted once it is in `app/content`, as the theme was in
+Astro: the JavaScript in its MDX files runs when they are converted
+(`andromeda:build`, or an entry's first view in development), with the same
+reach as building the theme with Astro would have (see
+[JavaScript in MDX](#javascript-in-mdx)). The import keeps the theme from
+reaching outside the Astro project, copies from `src/assets` only images,
+fonts, CSS, audio, video and PDF files, and lists every `import` and `export`
+statement in the copied MDX under "Code that runs at build time". Read that
+list before building a theme you did not write.
 
 ## Compatibility
 

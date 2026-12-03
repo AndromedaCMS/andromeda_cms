@@ -231,4 +231,17 @@ class CompilerTest < Minitest::Test
     assert_equal "lib/bad.ts", error.path
     assert_equal 2, error.line
   end
+
+  def test_compiled_code_is_strict
+    assert compile_module("export const a = 1", "a.js").code.start_with?(%("use strict";))
+    assert compile_mdx("# hi\n", path: "a.mdx").code.start_with?(%("use strict";))
+  end
+
+  def test_the_marker_attribute_prefix_is_reserved_for_andromeda
+    error = assert_raises(Andromeda::SyntaxError) do
+      compile_mdx(%(<div data-andromeda-code="0">author text</div>\n), path: "page.mdx")
+    end
+
+    assert_match(/reserved/, error.message)
+  end
 end

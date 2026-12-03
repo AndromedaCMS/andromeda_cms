@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "tmpdir"
+require "fileutils"
 
 class LoaderTest < Minitest::Test
   FIXTURES = File.expand_path("fixtures/loader", __dir__)
@@ -173,6 +175,73 @@ class LoaderTest < Minitest::Test
     assert_match(/duplicate id "hello-world"/, error.message)
   end
 
+  # --- paths that leave the collection ----------------------------------------
+
+  def test_a_pattern_cannot_climb_out_of_the_base
+    Dir.mktmpdir do |dir|
+      base = File.join(dir, "content")
+      FileUtils.mkdir_p(File.join(base, "blog"))
+      FileUtils.mkdir_p(File.join(dir, "outside"))
+      write(base, "blog/ok.md", frontmatter_text("ok"))
+      write(dir, "outside/secret.md", frontmatter_text("secret"))
+
+      assert_equal [File.join(base, "blog/ok.md")], Andromeda::Loader.glob(base, "**/*.md")
+      assert_empty Andromeda::Loader.glob(File.join(base, "blog"), "{..}/../outside/*.md")
+      assert_empty Andromeda::Loader.glob(base, "{..}/outside/*.md")
+
+      loader = Andromeda::Loader.new(entry_class: LenientPost, base: base, pattern: "{..}/outside/*.md", schema: LenientPost.schema)
+      assert_empty loader.load
+    end
+  end
+
+  def test_a_symlink_to_a_file_outside_the_base_is_not_loaded
+    Dir.mktmpdir do |dir|
+      dir = File.realpath(dir)
+      base = File.join(dir, "content")
+      FileUtils.mkdir_p(base)
+      write(base, "ok.md", frontmatter_text("ok"))
+      write(dir, "secret.md", frontmatter_text("secret"))
+      File.symlink(File.join(dir, "secret.md"), File.join(base, "link.md"))
+
+      assert_equal [File.join(base, "ok.md")], Andromeda::Loader.glob(base, "*.md")
+      assert_equal ["ok"], build_in(base, entry_class: LenientPost).load.map(&:id)
+    end
+  end
+
+  # --- unusable content ------------------------------------------------------
+
+  def test_invalid_utf8_is_a_problem_in_the_list_not_an_exception
+    Dir.mktmpdir do |dir|
+      File.binwrite(File.join(dir, "bad.md"), "---\ntitle: x\n---\n\xFF\xFE body\n")
+      write(dir, "worse.md", "---\ntitle: [\n---\nbody\n")
+
+      error = assert_raises(Andromeda::LoaderError) { build_in(dir, entry_class: LenientPost).load }
+
+      assert(error.messages.any? { |m| m.include?("bad.md") && m.include?("not valid UTF-8") })
+      assert(error.messages.any? { |m| m.include?("worse.md") }, "the other file's problem is still collected")
+    end
+  end
+
+  def test_the_index_id_is_reserved
+    Dir.mktmpdir do |dir|
+      write(dir, "a.md", "---\nslug: _index\n---\nbody\n")
+
+      error = assert_raises(Andromeda::LoaderError) { build_in(dir, entry_class: LenientPost).load }
+
+      assert_match(/reserved/, error.message)
+    end
+  end
+
+  def test_a_slug_with_a_control_character_is_rejected
+    Dir.mktmpdir do |dir|
+      write(dir, "a.md", %(---\nslug: "a\\u0000b"\n---\nbody\n))
+
+      error = assert_raises(Andromeda::LoaderError) { build_in(dir, entry_class: LenientPost).load }
+
+      assert_match(/control character/, error.message)
+    end
+  end
+
   private
 
   def build_in(dir, entry_class: BlogPost)
@@ -180,6 +249,12 @@ class LoaderTest < Minitest::Test
   end
 
   def write(dir, name, content)
-    File.write(File.join(dir, name), content)
+    path = File.join(dir, name)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
+
+  def frontmatter_text(title)
+    "---\ntitle: #{title}\n---\nbody\n"
   end
 end

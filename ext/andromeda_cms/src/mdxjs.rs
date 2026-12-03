@@ -51,7 +51,7 @@ pub fn compile(
     // `satteri_mdxjs::compile_with_convert_options`); an MDX arena makes
     // raw HTML an error instead of dropping it.
     hast.mdx = true;
-    let collected = hast_pass::run(&mut hast, frontmatter);
+    let collected = hast_pass::run(&mut hast, frontmatter)?;
 
     let code = satteri_mdxjs::compile_hast_arena(&hast, &compile_options()).map_err(|message| {
         let (line, column) = match message.place.as_deref() {

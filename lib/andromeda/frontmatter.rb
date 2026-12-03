@@ -206,6 +206,7 @@ module Andromeda
       node = Psych.parse(text)
       return {} if node.nil?
 
+      reject_deep_nesting!(node, path: path, content_start_line: content_start_line)
       reject_alias_explosion!(node, path: path, content_start_line: content_start_line)
       reject_duplicate_keys!(node, ScalarScanner.new(ClassLoader.new), path: path,
                                    content_start_line: content_start_line)
@@ -217,8 +218,39 @@ module Andromeda
       # Andromeda::SyntaxError (`path:line:column: message`).
       raise syntax_error(psych_message(e), path: path, content_start_line: content_start_line,
                                             relative_line: e.line, relative_column: e.column)
+    rescue Psych::Exception => e
+      # A `!ruby/...` tag the class loader refuses (DisallowedClass), or an
+      # alias to an anchor that is not defined (BadAlias). Psych gives no
+      # position for these, so the error points at the frontmatter's start.
+      raise syntax_error(psych_message(e), path: path, content_start_line: content_start_line,
+                                            relative_line: 0, relative_column: 0)
     end
     private_class_method :parse_yaml
+
+    # Far deeper than any real frontmatter, and shallow enough that the
+    # recursive passes below (and Psych's own conversion) cannot run out of
+    # stack, which would end the build with a SystemStackError instead of
+    # one problem in the list.
+    MAX_DEPTH = 100
+    private_constant :MAX_DEPTH
+
+    # Walks the tree with an explicit stack, so the check itself cannot
+    # overflow on the input it is guarding against.
+    def reject_deep_nesting!(document, path:, content_start_line:)
+      stack = [[document, 0]]
+      until stack.empty?
+        node, depth = stack.pop
+        if depth > MAX_DEPTH
+          raise syntax_error("nested more than #{MAX_DEPTH} levels deep", path: path,
+                                                                       content_start_line: content_start_line,
+                                                                       relative_line: node.start_line,
+                                                                       relative_column: node.start_column)
+        end
+
+        node.children.to_a.each { |child| stack << [child, depth + 1] }
+      end
+    end
+    private_class_method :reject_deep_nesting!
 
     # tomlrb 3.x requires Ruby 3.3+, so Ruby 3.2 still resolves to 2.x. The
     # two majors expose error positions differently (see parse_toml_v2 and

@@ -36,9 +36,16 @@ use satteri_ast::mdast::codec::{
 use satteri_ast::shared::{MDX_ATTR_LITERAL_PROP, PROP_SPACE_SEP, PROP_STRING};
 use serde_json::{json, Value};
 
+use crate::mdxjs::MdxError;
+
 pub const HEADING_MARKER: &str = "data-andromeda-heading";
 pub const CODE_MARKER: &str = "data-andromeda-code";
 pub const IMAGE_MARKER: &str = "data-andromeda-image";
+
+/// The prefix every marker shares. The runtime trusts a marker on any
+/// element, so an author's `<div data-andromeda-code="0">` would be replaced
+/// by a highlighted code block; the prefix is reserved instead.
+const RESERVED_PREFIX: &str = "data-andromeda-";
 
 /// Languages left as plain `<pre><code>`, as Astro's default
 /// `syntaxHighlight.excludeLangs` (`math` blocks are for a math renderer).
@@ -74,14 +81,16 @@ impl Collected {
 }
 
 /// Runs the pass over `arena` in place. `frontmatter` feeds heading text, as
-/// in Astro (see `heading_text`).
-pub fn run(arena: &mut Arena<Hast>, frontmatter: &Value) -> Collected {
+/// in Astro (see `heading_text`). Fails when an element written in JSX uses
+/// the markers' reserved prefix.
+pub fn run(arena: &mut Arena<Hast>, frontmatter: &Value) -> Result<Collected, MdxError> {
     let mut elements = Vec::new();
     collect_elements(arena, 0, &mut elements);
 
     let mut collected = Collected::default();
     for id in elements {
         if node_type(arena, id) != Some(HastNodeType::Element) {
+            reject_reserved_attributes(arena, id)?;
             jsx_element(arena, id, &mut collected);
             continue;
         }
@@ -121,7 +130,24 @@ pub fn run(arena: &mut Arena<Hast>, frontmatter: &Value) -> Collected {
             _ => {}
         }
     }
-    collected
+    Ok(collected)
+}
+
+fn reject_reserved_attributes(arena: &Arena<Hast>, id: u32) -> Result<(), MdxError> {
+    let data = arena.get_type_data(id);
+    for index in 0..decode_mdx_jsx_attr_count(data) {
+        let (_, name, _) = decode_mdx_jsx_attr(data, index);
+        let name = arena.get_str(name);
+        if name.starts_with(RESERVED_PREFIX) {
+            let node = arena.get_node(id);
+            return Err(MdxError {
+                line: node.start_line as usize,
+                column: node.start_column as usize,
+                message: format!("attribute `{name}` is reserved: names starting with `{RESERVED_PREFIX}` are used by Andromeda"),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn node_type(arena: &Arena<Hast>, id: u32) -> Option<HastNodeType> {

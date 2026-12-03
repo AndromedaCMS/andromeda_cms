@@ -79,6 +79,16 @@ class StoreTest < Minitest::Test
     assert_equal "cover.png", read_back[:data][:cover].relative_path
   end
 
+  def test_a_hash_that_looks_like_a_reference_stays_a_hash
+    entry_payload = payload
+    entry_payload[:data] = { "meta" => { "__type" => "reference", "collection" => "x", "id" => "y" } }
+    @store.write_entry(:blog, "hello-world", entry_payload)
+    meta = @store.read_entry(:blog, "hello-world")[:data][:meta]
+
+    assert_instance_of Hash, meta
+    assert_equal({ __type: "reference", collection: "x", id: "y" }, meta)
+  end
+
   def test_round_trip_preserves_an_array_of_references_built_by_the_schema
     schema = Andromeda::Schema.new { |s| s.attribute :tags, :array, of: :reference, collection: :tags }
     entry_payload = payload

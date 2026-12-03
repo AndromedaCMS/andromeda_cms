@@ -21,6 +21,12 @@ class ConfigurationTest < Minitest::Test
     assert_equal :development, config.mode
   end
 
+  def test_components_path_is_stored_without_a_trailing_slash
+    Andromeda.config.components_path = "app/views/content_components/"
+
+    assert_equal "app/views/content_components", Andromeda.config.components_path
+  end
+
   def test_configure_yields_and_returns_the_configuration
     returned = Andromeda.configure { |config| config.content_path = "content" }
 

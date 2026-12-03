@@ -337,15 +337,18 @@ module Andromeda
 
       absolute = File.expand_path(value, File.dirname(entry_path))
       root = File.expand_path(content_root)
-      project = Andromeda::Assets.project_root
+      project = File.expand_path(Andromeda::Assets.project_root)
 
       # Astro resolves `image()` against the entry file and lets it point
       # anywhere in the project -- its own blog example keeps hero images in
       # `src/assets`, outside the collection. So the boundary is the project
       # (or the collection, when that lives outside it, as in tests).
-      inside = [project, root].any? { |boundary| absolute.start_with?("#{boundary}#{File::SEPARATOR}") }
-      return [nil, "#{value.inspect} resolves outside the project"] unless inside
+      refusal = Andromeda::Assets.refusal(absolute, content_root: root)
+      return [nil, "#{value.inspect} #{refusal}"] if refusal
       return [nil, "#{value.inspect} does not exist"] unless File.file?(absolute)
+      unless Andromeda::Assets.image?(absolute)
+        return [nil, "#{value.inspect} is not an image (#{Andromeda::Assets::IMAGE_EXTENSIONS.join(' ')})"]
+      end
 
       relative = absolute.start_with?("#{root}#{File::SEPARATOR}") ? absolute.delete_prefix("#{root}#{File::SEPARATOR}") : absolute.delete_prefix("#{project}#{File::SEPARATOR}")
       # The asset reference is pure path arithmetic, so a listing can link an

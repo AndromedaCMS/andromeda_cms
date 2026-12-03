@@ -327,6 +327,57 @@ class PipelineTest < Minitest::Test
     assert_equal %w[hello-world with-component], @store.read_index(:pipeline_test_blog).map { |s| s[:id] }.sort
   end
 
+  # A component that blows up (a NoMethodError in a partial) is listed with the
+  # other problems; the build goes on to the next entry and collection.
+  class FailingComponents < StubComponents
+    def render(_name, _attrs, _children_html, _node)
+      nil.not_a_method
+    end
+  end
+
+  def test_build_all_lists_a_component_bug_with_the_other_problems
+    BlogPost.reload!
+    NotesPost.reload!
+    Andromeda.send(:remove_const, :Components)
+    Andromeda.const_set(:Components, FailingComponents)
+
+    error = assert_raises(Andromeda::BuildError) { Andromeda::Pipeline.build_all([BlogPost, NotesPost], store: @store) }
+
+    crashed = error.messages.find { |m| m.include?("with-component.mdx") }
+    assert crashed, "the file whose component raised is listed"
+    assert_includes crashed, "NoMethodError"
+    assert(error.messages.any? { |m| m.include?("pipeline_test_notes") && m.include?("bad.md") }, "the build continued to the next collection")
+    assert_equal ["hello-world"], @store.read_index(:pipeline_test_blog).map { |s| s[:id] }
+  end
+
+  # ---- images in the body ----
+
+  ImageEntry = Struct.new(:file_path, :collection)
+
+  def test_a_markdown_image_must_be_an_image
+    with_project_root do |root|
+      content = File.join(root, "app/content/blog")
+      FileUtils.mkdir_p(content)
+      File.write(File.join(content, "notes.txt"), "text")
+      resolver = Andromeda::Pipeline.new.send(:image_resolver_for, ImageEntry.new(File.join(content, "post.md"), :no_such_collection))
+
+      error = assert_raises(Andromeda::Error) { resolver.call("./notes.txt", nil) }
+      assert_match(/is not an image/, error.message)
+    end
+  end
+
+  def test_a_markdown_image_may_not_be_a_private_file
+    with_project_root do |root|
+      content = File.join(root, "app/content/blog")
+      FileUtils.mkdir_p([content, File.join(root, "config")])
+      File.write(File.join(root, "config/master.key"), "k")
+      resolver = Andromeda::Pipeline.new.send(:image_resolver_for, ImageEntry.new(File.join(content, "post.md"), :no_such_collection))
+
+      error = assert_raises(Andromeda::Error) { resolver.call("../../../config/master.key", nil) }
+      assert_match(/private file/, error.message)
+    end
+  end
+
   # A deploy builds in production mode from a clean checkout, where the built
   # index Entry.all reads in production does not exist yet.
   def test_build_collection_in_production_mode_reads_source_files_before_anything_is_built

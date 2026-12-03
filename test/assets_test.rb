@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "tmpdir"
+require "fileutils"
 
 class AssetsTest < Minitest::Test
   def setup
@@ -234,7 +236,102 @@ class AssetsTest < Minitest::Test
     load_path.send(:clear_cache)
   end
 
+  # ---- What may be published or imported ----
+
+  def test_files_that_hold_secrets_are_refused
+    in_scratch_project do |project, content|
+      write(project, "config/master.key", "k")
+      write(project, ".env", "S=1")
+      write(content, "blog/.secret.png", "png")
+      write(content, "blog/server.KEY", "k")
+      write(content, "blog/cover.png", "png")
+
+      %w[config/master.key .env app/content/blog/.secret.png app/content/blog/server.KEY].each do |relative|
+        assert_equal Andromeda::Assets::PRIVATE, Andromeda::Assets.refusal(File.join(project, relative), content_root: content), relative
+      end
+      assert_nil Andromeda::Assets.refusal(File.join(content, "blog/cover.png"), content_root: content)
+    end
+  end
+
+  def test_a_path_outside_the_project_and_the_content_root_is_refused
+    in_scratch_project do |project, content|
+      outside = File.join(File.dirname(project), "elsewhere.png")
+
+      assert_equal Andromeda::Assets::OUTSIDE, Andromeda::Assets.refusal(outside, content_root: content)
+      assert_equal Andromeda::Assets::OUTSIDE, Andromeda::Assets.refusal(File.join(content, "../../../x.png"), content_root: content)
+    end
+  end
+
+  def test_a_symlink_to_a_file_outside_the_project_is_not_published
+    in_scratch_project do |project, content|
+      outside = File.join(File.dirname(project), "outside.png")
+      File.write(outside, "png")
+      link = File.join(content, "blog/cover.png")
+      FileUtils.mkdir_p(File.dirname(link))
+      File.symlink(outside, link)
+
+      assert_equal Andromeda::Assets::OUTSIDE, Andromeda::Assets.refusal(link, content_root: content)
+      assert_nil Andromeda::Assets.logical_path(link, content_root: content)
+      assert_nil Andromeda::Assets.publish(link, content_root: content)
+      refute_path_exists File.join(project, "app/assets/builds")
+    end
+  end
+
+  def test_a_symlink_to_a_private_file_in_the_project_is_refused
+    in_scratch_project do |project, content|
+      write(project, "config/master.key", "k")
+      link = File.join(content, "blog/cover.png")
+      FileUtils.mkdir_p(File.dirname(link))
+      File.symlink(File.join(project, "config/master.key"), link)
+
+      assert_equal Andromeda::Assets::PRIVATE, Andromeda::Assets.refusal(link, content_root: content)
+      assert_nil Andromeda::Assets.publish(link, content_root: content)
+    end
+  end
+
+  def test_only_images_are_published
+    in_scratch_project do |project, content|
+      write(content, "blog/notes.txt", "text")
+      write(content, "blog/cover.png", "png")
+      write(project, "Gemfile", "source 'x'")
+      link = File.join(content, "blog/link.png")
+      File.symlink(File.join(project, "Gemfile"), link)
+
+      assert_nil Andromeda::Assets.publish(File.join(content, "blog/notes.txt"), content_root: content)
+      assert_nil Andromeda::Assets.publish(link, content_root: content)
+      refute_path_exists File.join(project, "app/assets/builds/andromeda/content/blog/notes.txt")
+      refute_path_exists File.join(project, "app/assets/builds/andromeda/content/blog/link.png")
+      assert Andromeda::Assets.publish(File.join(content, "blog/cover.png"), content_root: content)
+      assert_path_exists File.join(project, "app/assets/builds/andromeda/content/blog/cover.png")
+    end
+  end
+
   private
+
+  # The builds directory is only  # Runs the block with a scratch project (and its content root) as the
+  # project root; the project sits inside a parent directory so a file next to
+  # it is outside the project.
+  def in_scratch_project
+    Dir.mktmpdir("andromeda-assets") do |parent|
+      parent = File.realpath(parent)
+      project = File.join(parent, "project")
+      content = File.join(project, "app/content")
+      FileUtils.mkdir_p(content)
+      previous = Andromeda.config.instance_variable_get(:@project_root)
+      Andromeda.config.project_root = project
+      begin
+        yield project, content
+      ensure
+        Andromeda.config.project_root = previous
+      end
+    end
+  end
+
+  def write(root, relative, content)
+    path = File.join(root, relative)
+    FileUtils.mkdir_p(File.dirname(path))
+    File.write(path, content)
+  end
 
   # The builds directory is only a Propshaft path when it existed at boot, and
   # setup removes it. Returns whether it had to be added.

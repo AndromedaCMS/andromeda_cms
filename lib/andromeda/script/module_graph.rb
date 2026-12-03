@@ -34,8 +34,9 @@ module Andromeda
     #   not installed for Rails, so anything else from one is an error.
     #
     # Files must stay inside the project (or the collection's directory),
-    # checked before their existence so a crafted path never learns whether
-    # something outside exists.
+    # and never be a private file (`config/`, dotfiles, `*.key`; see
+    # Andromeda::Assets.refusal), checked before their existence so a
+    # crafted path never learns whether something outside exists.
     class ModuleGraph
       COMPONENT_EXTENSIONS = %w[.astro .jsx .tsx .vue .svelte .md .mdx].freeze
       MODULE_EXTENSIONS = %w[.js .mjs .ts .mts].freeze
@@ -153,9 +154,8 @@ module Andromeda
       end
 
       def check_inside!(file, specifier, from)
-        return if Andromeda::Assets.logical_path(file, content_root: @content_root)
-
-        fail_import(specifier, from, "resolves outside the project")
+        reason = Andromeda::Assets.refusal(file, content_root: @content_root)
+        fail_import(specifier, from, reason) if reason
       end
 
       # `./util.js` written for a `util.ts`, or `./util` for either.

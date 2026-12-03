@@ -292,7 +292,8 @@ module Andromeda
 
         source = File.expand_path(specifier, File.dirname(File.expand_path(@path)))
         content_root = @content_root || File.dirname(source)
-        raise invalid.call("resolves outside the project") unless Andromeda::Assets.logical_path(source, content_root: content_root)
+        refusal = Andromeda::Assets.refusal(source, content_root: content_root)
+        raise invalid.call(refusal) if refusal
         raise invalid.call("does not exist") unless File.file?(source)
 
         @json_imports[name] = begin
@@ -329,7 +330,8 @@ module Andromeda
 
       source = File.expand_path(specifier, File.dirname(File.expand_path(@path)))
       content_root = @content_root || File.dirname(source)
-      raise invalid.call("resolves outside the project") unless Andromeda::Assets.logical_path(source, content_root: content_root)
+      refusal = Andromeda::Assets.refusal(source, content_root: content_root)
+      raise invalid.call(refusal) if refusal
       raise invalid.call("does not exist") unless File.file?(source)
 
       logical = Andromeda::Assets.publish(source, content_root: content_root)
@@ -387,48 +389,35 @@ module Andromeda
     end
 
     def render_partial(partial, locals, name:, node:)
-      annotate_before = suppress_view_annotation
-      begin
-        @view.render(partial: partial, locals: locals).html_safe
-      rescue ActionView::MissingTemplate
-        raise missing_partial_error(name, node, partial)
-      rescue ActionView::Template::Error => e
-        # A partial that queries entries (`Content::Post.find(slug)`) can
-        # raise Andromeda's own errors; ActionView wraps them, which would
-        # slip past the build's `rescue Andromeda::Error` and abort it with a
-        # stack trace instead of listing the problem with the others.
-        raise e.cause if e.cause.is_a?(Andromeda::Error)
+      html = @view.render(partial: partial, locals: locals)
+      strip_view_annotation(html.to_s).html_safe
+    rescue ActionView::MissingTemplate
+      raise missing_partial_error(name, node, partial)
+    rescue ActionView::Template::Error => e
+      # A partial that queries entries (`Content::Post.find(slug)`) can
+      # raise Andromeda's own errors; ActionView wraps them, which would
+      # slip past the build's `rescue Andromeda::Error` and abort it with a
+      # stack trace instead of listing the problem with the others.
+      raise e.cause if e.cause.is_a?(Andromeda::Error)
 
-        raise
-      ensure
-        restore_view_annotation(annotate_before)
-      end
+      raise
     end
 
-    # Rails' dev-mode "annotate rendered views with
-    # filenames" feature wraps every partial (including ones rendered
-    # through `ApplicationController.renderer`, with no live request) in
-    # `<!-- BEGIN ... -->`/`<!-- END ... -->` HTML comments. Fine for a
-    # normal request/response cycle; fatal here, since this HTML is baked
-    # once into `.andromeda/*.json` and served forever after -- the comments
-    # would leak into production output. Toggling the *class* attribute
-    # (`ActionView::Base.annotate_rendered_view_with_filenames=`) is what
-    # actually controls this, not
-    # `Rails.application.config.action_view.annotate_rendered_view_with_filenames`
-    # (that config value is only read once, at initialization, to set the
-    # class attribute's *initial* value).
-    def suppress_view_annotation
-      return nil unless defined?(ActionView::Base)
+    # Rails' dev-mode "annotate rendered views with filenames" wraps every
+    # template in `<!-- BEGIN app/views/... -->`/`<!-- END ... -->`. Fine for
+    # a page; fatal here, since this HTML is stored in `.andromeda/` and
+    # served from there. Rails decides this when it compiles a template
+    # (`Handlers::ERB#call`) and caches the result, so turning the setting
+    # off around the render would miss a partial a page already compiled,
+    # and would turn it off for every other thread compiling at the same
+    # time. Removing the comments from the output does neither.
+    VIEW_ANNOTATION_RE = /<!-- (?:BEGIN [^\n<>]*?\s*-->|END [^\n<>]*? -->)/
+    private_constant :VIEW_ANNOTATION_RE
 
-      previous = ActionView::Base.annotate_rendered_view_with_filenames
-      ActionView::Base.annotate_rendered_view_with_filenames = false
-      previous
-    end
+    def strip_view_annotation(html)
+      return html unless defined?(ActionView::Base) && ActionView::Base.annotate_rendered_view_with_filenames
 
-    def restore_view_annotation(previous)
-      return unless defined?(ActionView::Base)
-
-      ActionView::Base.annotate_rendered_view_with_filenames = previous
+      html.gsub(VIEW_ANNOTATION_RE, "")
     end
 
     def missing_partial_error(name, node, partial)

@@ -213,6 +213,21 @@ module Andromeda
 
     private
 
+    # `NoMethodError: undefined method ... (app/views/.../_card.html.erb:3)`:
+    # the class and first line of the message, and where in the application
+    # it was raised, which is what finding the bug needs.
+    def unexpected_error_message(error)
+      error = error.cause while defined?(::ActionView::Template::Error) && error.is_a?(::ActionView::Template::Error) && error.cause
+      root = "#{Andromeda.config.project_root}#{File::SEPARATOR}"
+      # Compiled templates have no absolute_path; their `path` is the file.
+      frames = Array(error.backtrace_locations).map { |location| [(location.absolute_path || location.path).to_s, location.lineno] }
+      file, line = frames.find do |path, _|
+        path.start_with?(root) && !path.include?("#{File::SEPARATOR}vendor#{File::SEPARATOR}")
+      end
+      where = file ? " (#{file.delete_prefix(root)}:#{line})" : ""
+      "#{error.class}: #{error.message.lines.first.to_s.strip}#{where}"
+    end
+
     def build_collection_from_source(entry_class)
       entries =
         begin
@@ -230,6 +245,13 @@ module Andromeda
           convert(entry)
         rescue Andromeda::Error => e
           errors << "[#{entry_class.collection_name}] #{entry.file_path}: #{e.message}"
+          nil
+        rescue StandardError => e
+          # A bug in a partial (a NoMethodError, say) is listed with the
+          # other problems instead of ending the build at the first file that
+          # renders it. Only here: in development the exception is raised so
+          # the error page shows its backtrace.
+          errors << "[#{entry_class.collection_name}] #{entry.file_path}: #{unexpected_error_message(e)}"
           nil
         end
       end
@@ -332,21 +354,24 @@ module Andromeda
         next url if url.empty? || url.start_with?("/", "http://", "https://", "data:")
 
         source = File.expand_path(url, content_root)
-        if File.file?(source)
-          logical = Andromeda::Assets.publish(source, content_root: base_dir)
-          next Andromeda::Assets.marker_for(logical) if logical
-        end
-
-        # `./` and `../` can only mean "relative to this file", so falling
-        # back to the asset pipeline would just turn a typo into a silent 404.
-        # Containment is checked first so a crafted path never learns whether
-        # something outside the project exists.
         start = (node && node[:position] || {})[:start] || {}
         location = start[:line] ? "#{start[:line]}:#{start[:column]}: " : ""
-        if url.start_with?("./", "../")
-          inside = Andromeda::Assets.logical_path(source, content_root: base_dir)
-          reason = inside ? "does not exist" : "resolves outside the project"
-          raise Andromeda::Error, "#{location}image #{url.inspect} #{reason}"
+
+        # A file next to the content is published. `./` and `../` can only
+        # mean "relative to this file", so for them falling back to the asset
+        # pipeline would just turn a typo into a silent 404. Containment is
+        # checked first so a crafted path never learns whether something
+        # outside the project exists.
+        if File.file?(source) || url.start_with?("./", "../")
+          reason = Andromeda::Assets.refusal(source, content_root: base_dir)
+          reason ||= "does not exist" unless File.file?(source)
+          reason ||= "is not an image (#{Andromeda::Assets::IMAGE_EXTENSIONS.join(' ')})" unless Andromeda::Assets.image?(source)
+          raise Andromeda::Error, "#{location}image #{url.inspect} #{reason}" if reason
+
+          logical = Andromeda::Assets.publish(source, content_root: base_dir)
+          raise Andromeda::Error, "#{location}image #{url.inspect} is not an image" if logical.nil?
+
+          next Andromeda::Assets.marker_for(logical)
         end
 
         # A bare path is not a file next to the content: treat it as a logical asset path so
