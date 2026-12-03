@@ -4,11 +4,10 @@
 //! mdast tree as JSON. See `Cargo.toml` for why Sätteri.
 //!
 //! Parsing happens fully in Rust; the mdast tree crosses the FFI boundary as
-//! a single JSON string rather than as nested Ruby objects, because building
-//! Ruby `Hash`/`Array` objects node-by-node through the Ruby C API is far
-//! slower than one `serde_json::to_string` + one `JSON.parse` on the Ruby
-//! side (roughly comparable either way; JSON avoids also
-//! having to hold the GVL while walking the arena).
+//! a single JSON string rather than as nested Ruby objects: building Ruby
+//! `Hash`/`Array` objects node by node through the Ruby C API would have to
+//! hold the GVL for the whole walk of the arena. `serde_json::to_string`
+//! walks it without Ruby, and Ruby then needs one `JSON.parse`.
 
 mod errors;
 mod esm;
@@ -87,8 +86,9 @@ fn script_options() -> Options {
 /// are both recursive over nesting depth. A few thousand nested `>` or
 /// `<div>` overflow the native stack, and on a Ruby thread other than the
 /// main one -- which is where Puma serves development requests -- the stack
-/// is small enough that 5,000 levels already fail. Real content nests a handful of levels; 256 leaves ample room for it
-/// while keeping every recursive step far from any stack limit.
+/// is small enough that 5,000 levels already fail. Real content nests a
+/// handful of levels; 256 leaves ample room for it while keeping every
+/// recursive step far from any stack limit.
 const MAX_DEPTH: usize = 256;
 
 /// Longest run of a single `*` or `_` accepted.

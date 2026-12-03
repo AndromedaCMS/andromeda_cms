@@ -145,11 +145,28 @@ class PipelineTest < Minitest::Test
     end
   end
 
+  def test_mdx_sees_the_frontmatter_the_loader_kept_without_reading_the_file_again
+    runtime = %i[mini_racer node].find { |name| Andromeda::Script::RUNTIMES.fetch(name).available? }
+    skip "no JavaScript runtime is installed" unless runtime
+
+    source = with_component_entry
+    entry = BlogPost.new(
+      id: source.id, collection: source.collection, data: source.data, body: "# {frontmatter.title}\n",
+      file_path: source.file_path, digest: source.digest, raw_frontmatter: { "title" => "Kept by the loader" }
+    )
+
+    with_js_runtime(runtime) { assert_includes pipeline.convert(entry)[:html], "Kept by the loader" }
+  end
+
   def test_convert_keeps_markdown_on_the_ruby_renderer_with_a_runtime
     runtime = %i[mini_racer node].find { |name| Andromeda::Script::RUNTIMES.fetch(name).available? }
     skip "no JavaScript runtime is installed" unless runtime
 
-    with_js_runtime(runtime) { assert_includes pipeline.convert(hello_world_entry)[:html], "Hello World" }
+    with_js_runtime(runtime) do
+      Andromeda::Script::Document.stub(:new, ->(*, **) { raise "Markdown must not run through the JavaScript path" }) do
+        assert_includes pipeline.convert(hello_world_entry)[:html], "Hello World"
+      end
+    end
   end
 
   def with_js_runtime(name)
@@ -298,6 +315,38 @@ class PipelineTest < Minitest::Test
     assert result.success?
     assert_equal 2, result.converted
     assert_equal %w[hello-world with-component], @store.read_index(:pipeline_test_blog).map { |s| s[:id] }.sort
+  end
+
+  def test_build_collection_writes_the_index_once_instead_of_merging_each_entry
+    BlogPost.reload!
+    merged = []
+    @store.singleton_class.prepend(Module.new do
+      define_method(:write_entry) do |collection, id, payload, index: true|
+        merged << index
+        super(collection, id, payload, index: index)
+      end
+    end)
+
+    pipeline.build_collection(BlogPost)
+
+    assert_equal [false, false], merged
+    assert_equal %w[hello-world with-component], @store.read_index(:pipeline_test_blog).map { |s| s[:id] }.sort
+  end
+
+  def test_build_collection_computes_the_render_key_once
+    BlogPost.reload!
+    computed = 0
+    build = pipeline
+    build.singleton_class.prepend(Module.new do
+      define_method(:compute_render_key) do
+        computed += 1
+        super()
+      end
+    end)
+
+    build.build_collection(BlogPost)
+
+    assert_equal 1, computed
   end
 
   def test_build_collection_reports_a_schema_problem_without_writing_anything

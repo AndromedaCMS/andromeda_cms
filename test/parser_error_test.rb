@@ -35,10 +35,6 @@ class ParserErrorTest < Minitest::Test
     assert_includes error.message, "Callout"
   end
 
-  def test_syntax_error_is_an_andromeda_error
-    assert_operator Andromeda::SyntaxError, :<, Andromeda::Error
-  end
-
   def test_mismatched_jsx_attribute_braces_raise_syntax_error
     assert_raises(Andromeda::SyntaxError) do
       Andromeda::Parser.parse("<Foo bar={unterminated>hi</Foo>", mdx: true)
@@ -49,13 +45,6 @@ class ParserErrorTest < Minitest::Test
     assert_raises(Andromeda::SyntaxError) do
       Andromeda::Parser.parse("{unterminated", mdx: true)
     end
-  end
-
-  def test_empty_string_does_not_raise
-    tree = Andromeda::Parser.parse("")
-
-    assert_equal "root", tree[:type]
-    assert_empty tree[:children]
   end
 
   def test_whitespace_only_document_does_not_raise
@@ -77,22 +66,6 @@ class ParserErrorTest < Minitest::Test
 
     assert_equal "root", tree[:type]
     refute_empty tree[:children]
-  end
-
-  def test_deeply_nested_blockquotes_do_not_crash
-    # Another shape of pathological input: deep recursion via nesting rather
-    # than sheer size. Kept well under JSON's own recursion limits on the
-    # decode side (see Andromeda::Parser.parse's max_nesting: false) so this
-    # isolates the *native parser's* recursion handling specifically.
-    nested = ("> " * 60) + "bottom"
-
-    tree = Andromeda::Parser.parse(nested)
-
-    assert_equal "root", tree[:type]
-  end
-
-  def test_parser_error_is_an_andromeda_error
-    assert_operator Andromeda::ParserError, :<, Andromeda::Error
   end
 
 

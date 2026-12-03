@@ -150,6 +150,9 @@ Frontmatter is validated against the entry class: a missing `title` or an
 unparseable date fails the build with the file name and line number, rather
 than surfacing as `nil` in a view.
 
+HTML written in Markdown or MDX is output as written, without sanitizing, as
+in Astro: content is trusted as much as the application's own templates.
+
 ### MDX components
 
 MDX components map to Rails partials — no ViewComponent dependency:
@@ -251,14 +254,17 @@ end
 
 Values render as Astro renders them (`false`, `null` and `undefined` render
 nothing, arrays are joined, strings are escaped, `class:list` and style
-objects work). Components are still Rails partials: their props are the
+objects work, and `$...$` stays text, as in Astro without a math plugin).
+Components are still Rails partials: their props are the
 evaluated values, a JSX prop arrives as HTML, an imported image as an
 `Andromeda::Image`, and functions are dropped. Packages are not installed for
 Rails, so a package import may only bring in components (Starlight's
 `Card`); anything else from one is an error.
 
-Each file runs in a fresh JavaScript context with a 10-second limit, at build
-time only. The code in MDX runs with the runtime's reach: imports can read
+Each file runs in a fresh JavaScript context with a 10-second limit, when the
+entry is converted: during `andromeda:build`, and in development inside the
+request that first reads an entry after it changed. That request waits for
+it, and with Node it is the web server's process that starts `node`. The code in MDX runs with the runtime's reach: imports can read
 files in the project, and with Node the code can reach the file system
 and the network too, since Node's `vm` is not a sandbox. Build only content
 whose authors you would trust with code.

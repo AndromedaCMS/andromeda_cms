@@ -17,8 +17,8 @@ rails_requirement = ENV["RAILS_VERSION"] ? "~> #{ENV["RAILS_VERSION"]}.0" : ">= 
 gem "actionpack", rails_requirement
 gem "actionview", rails_requirement
 gem "railties", rails_requirement
-# Images referenced from content are published through the asset pipeline
-# (Q-10), so the dummy app needs the same pipeline a real Rails 8 app has.
+# Images referenced from content are published through the asset pipeline,
+# so the dummy app needs the same pipeline a real Rails 8 app has.
 gem "propshaft", ">= 1.0"
 # MDX runs as JavaScript on mini_racer or Node (Andromeda::Script). The gem
 # leaves mini_racer to the application, so it is a development dependency

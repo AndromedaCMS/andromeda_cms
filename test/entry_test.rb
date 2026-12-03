@@ -244,16 +244,22 @@ class EntryTest < Minitest::Test
 
   def test_reference_resolution_is_lazy_not_eager
     RefAuthor.reload!
-    post = RefPost.find("with-author")
+    RefPost.reload!
+    original = Andromeda::Loader.method(:new)
+    loaded = []
+    Andromeda::Loader.stub(:new, ->(**kwargs) { loaded << kwargs[:entry_class]; original.call(**kwargs) }) do
+      post = RefPost.find("with-author")
 
-    # Merely finding/loading `posts` (and even the post's `author`
-    # attribute, still holding a Reference struct at this point) must not
-    # have forced the `authors` collection to load.
-    assert_nil RefAuthor.instance_variable_get(:@entries)
+      # Merely finding/loading `posts` (and even the post's `author`
+      # attribute, still holding a Reference struct at this point) must not
+      # have forced the `authors` collection to load.
+      assert_includes loaded, RefPost
+      refute_includes loaded, RefAuthor
 
-    post.author
+      post.author
 
-    refute_nil RefAuthor.instance_variable_get(:@entries)
+      assert_includes loaded, RefAuthor
+    end
   end
 
   # --- html/headings/index wiring to Andromeda::Pipeline/Store -------
@@ -336,9 +342,19 @@ class EntryTest < Minitest::Test
 
   def test_headings_are_available_alongside_html
     with_scratch_build_path do
-      entry = BuildPost.find("hello-world")
+      Dir.mktmpdir("andromeda-entry-headings") do |source_dir|
+        File.write(File.join(source_dir, "doc.md"), "---\ntitle: Doc\npub_date: 2022-07-08\n---\n# Top\n\n## Sub Section\n")
+        klass = Class.new(Andromeda::Entry) do
+          collection :"entry_test_headings_#{object_id}", base: source_dir
+          attribute :title, :string, required: true
+          attribute :pub_date, :date, required: true
+        end
 
-      assert_kind_of Array, entry.headings
+        assert_equal(
+          [{ depth: 1, slug: "top", text: "Top" }, { depth: 2, slug: "sub-section", text: "Sub Section" }],
+          klass.find("doc").headings
+        )
+      end
     end
   end
 

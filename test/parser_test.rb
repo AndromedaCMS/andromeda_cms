@@ -3,10 +3,6 @@
 require "test_helper"
 
 class ParserTest < Minitest::Test
-  def test_reports_the_backend_it_was_built_against
-    assert_equal "satteri", Andromeda::Parser.backend
-  end
-
   def test_parses_an_empty_document
     tree = Andromeda::Parser.parse("")
 

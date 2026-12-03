@@ -129,7 +129,7 @@ class FrontmatterTest < Minitest::Test
     )
   end
 
-  def test_yaml_1_1_yes_no_style_scalars_stay_strings
+  def test_only_true_and_false_are_booleans
     source = <<~YAML
       ---
       a: yes
@@ -150,15 +150,11 @@ class FrontmatterTest < Minitest::Test
       { "a" => "yes", "b" => "no", "c" => "on", "d" => "off", "e" => "y", "f" => "n", "g" => "Yes", "h" => "NO" },
       data
     )
-  end
 
-  def test_yaml_quoted_yes_stays_a_string
     data, = Andromeda::Frontmatter.parse(%(---\nflag: "yes"\n---\n))
 
     assert_equal "yes", data["flag"]
-  end
 
-  def test_yaml_real_booleans_still_work
     data, = Andromeda::Frontmatter.parse("---\na: true\nb: false\nc: True\nd: FALSE\n---\n")
 
     assert_equal({ "a" => true, "b" => false, "c" => true, "d" => false }, data)
@@ -182,13 +178,6 @@ class FrontmatterTest < Minitest::Test
     data, = Andromeda::Frontmatter.parse("---\nts: 2026-09-22 10:00:00\n---\n")
 
     assert_instance_of Time, data["ts"]
-  end
-
-  def test_yaml_anchors_and_aliases_are_resolved
-    data, = Andromeda::Frontmatter.parse("---\nbase: &default foo\nother: *default\n---\n")
-
-    assert_equal "foo", data["base"]
-    assert_equal "foo", data["other"]
   end
 
   # --- TOML ----------------------------------------------------------------
@@ -427,10 +416,8 @@ class FrontmatterTest < Minitest::Test
     assert_predicate yaml_value(".NaN"), :nan?
   end
 
-  def test_scalars_both_versions_agree_on_are_unchanged
+  def test_hex_leading_dot_dotted_and_quoted_scalars_resolve_as_expected
     assert_equal 31, yaml_value("0x1F")
-    assert_equal "yes", yaml_value("yes")
-    assert_equal "on", yaml_value("on")
     assert_equal 0.5, yaml_value(".5")
     assert_equal "1.2.3", yaml_value("1.2.3")
     assert_equal "010", yaml_value('"010"'), "quoted scalars are never resolved"

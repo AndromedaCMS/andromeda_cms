@@ -62,6 +62,17 @@ module Andromeda
       "#{MARKER}#{logical_path}"
     end
 
+    # An image an MDX file imports (`import photo from './photo.png'`),
+    # published like an `image()` attribute. The caller checks `refusal` and
+    # existence first, to report them in its own error.
+    #
+    # @param specifier [String] the import's path, as written.
+    # @return [Andromeda::Image]
+    def imported_image(source, specifier, content_root:)
+      logical = publish(source, content_root: content_root)
+      Andromeda::Image.new(path: source, relative_path: specifier, asset: marker_for(logical))
+    end
+
     # @param html [String] stored HTML, possibly containing markers.
     # @return [String] the same HTML with every marker replaced by a real URL.
     def resolve(html)

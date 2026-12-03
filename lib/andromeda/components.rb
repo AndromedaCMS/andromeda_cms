@@ -167,6 +167,14 @@ module Andromeda
       #
       # @param name [String, Symbol]
       # @return [String]
+      # The partial path a component lives under, as ActionView names it:
+      # `config.components_path` without the `app/views/` it is relative to.
+      #
+      # @return [String] e.g. "content_components".
+      def partial_prefix
+        Andromeda.config.components_path.sub(%r{\Aapp/views/}, "")
+      end
+
       def underscore(name)
         name.to_s
             .gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
@@ -204,14 +212,12 @@ module Andromeda
     # admin one). Imports resolve only inside the components directory, and
     # anything else falls back to convention like an unresolvable import.
     def within_components_path?(partial)
-      base = Andromeda.config.components_path.sub(%r{\Aapp/views/}, "")
       normalized = Pathname.new(partial).cleanpath.to_s
-      normalized.start_with?("#{base}/")
+      normalized.start_with?("#{self.class.partial_prefix}/")
     end
 
     def convention_partial(name)
-      base = Andromeda.config.components_path.sub(%r{\Aapp/views/}, "")
-      "#{base}/#{self.class.underscore(name)}"
+      "#{self.class.partial_prefix}/#{self.class.underscore(name)}"
     end
 
     # @return [Hash{Symbol => Object}] props, camelCase -> snake_case,
@@ -288,13 +294,7 @@ module Andromeda
       @json_imports.fetch(name) do
         specifier = @default_imports[name]
         invalid = ->(reason) { InvalidDataImportError.new(name, specifier, reason, path: @path, line: line) }
-        raise invalid.call("must be a relative path (./ or ../)") unless specifier.start_with?("./", "../") && @path
-
-        source = File.expand_path(specifier, File.dirname(File.expand_path(@path)))
-        content_root = @content_root || File.dirname(source)
-        refusal = Andromeda::Assets.refusal(source, content_root: content_root)
-        raise invalid.call(refusal) if refusal
-        raise invalid.call("does not exist") unless File.file?(source)
+        source = imported_file(specifier, invalid)
 
         @json_imports[name] = begin
           JSON.parse(File.read(source))
@@ -304,7 +304,6 @@ module Andromeda
       end
     end
 
-    IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .gif .webp .avif .svg].freeze
     IDENTIFIER_RE = /\A[A-Za-z_$][\w$]*\z/.freeze
 
     # `{photo}` where `photo` was bound by `import photo from './photo.png'`
@@ -313,7 +312,7 @@ module Andromeda
       return false unless IDENTIFIER_RE.match?(name)
 
       specifier = @imports[name]
-      !specifier.nil? && IMAGE_EXTENSIONS.include?(File.extname(specifier).downcase)
+      !specifier.nil? && Andromeda::Assets.image?(specifier)
     end
 
     # Publishes the imported file the same way an `image` attribute is, so
@@ -326,16 +325,32 @@ module Andromeda
     def imported_image(name, node)
       specifier = @imports[name]
       invalid = ->(reason) { InvalidImageImportError.new(name, specifier, reason, path: @path, line: node_position(node)[:line]) }
+      source = imported_file(specifier, invalid)
+
+      Andromeda::Assets.imported_image(source, specifier, content_root: import_root)
+    end
+
+    # The file a JSON or image import names, checked the same way for both:
+    # a relative path, inside the project and not private (before existence,
+    # so a crafted path never learns whether something outside exists), and
+    # present.
+    #
+    # @param invalid [Proc] builds the caller's error from a reason.
+    # @return [String] the absolute path.
+    def imported_file(specifier, invalid)
       raise invalid.call("must be a relative path (./ or ../)") unless specifier.start_with?("./", "../") && @path
 
       source = File.expand_path(specifier, File.dirname(File.expand_path(@path)))
-      content_root = @content_root || File.dirname(source)
-      refusal = Andromeda::Assets.refusal(source, content_root: content_root)
+      refusal = Andromeda::Assets.refusal(source, content_root: import_root)
       raise invalid.call(refusal) if refusal
       raise invalid.call("does not exist") unless File.file?(source)
 
-      logical = Andromeda::Assets.publish(source, content_root: content_root)
-      Andromeda::Image.new(path: source, relative_path: specifier, asset: Andromeda::Assets.marker_for(logical))
+      source
+    end
+
+    # The collection's directory, or the entry's own without one.
+    def import_root
+      @content_root || File.dirname(File.expand_path(@path))
     end
 
     # @return [Hash{Symbol => String}] `{content: ...}` plus one entry per

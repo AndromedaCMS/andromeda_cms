@@ -40,7 +40,7 @@ module Andromeda
     class ModuleGraph
       COMPONENT_EXTENSIONS = %w[.astro .jsx .tsx .vue .svelte .md .mdx].freeze
       MODULE_EXTENSIONS = %w[.js .mjs .ts .mts].freeze
-      IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .gif .webp .avif .svg].freeze
+      IMAGE_EXTENSIONS = Andromeda::Assets::IMAGE_EXTENSIONS
       JSX_RUNTIME = "andromeda/jsx-runtime"
       ENTRY = "entry"
 
@@ -138,8 +138,7 @@ module Andromeda
       end
 
       def partial_path?(specifier)
-        base = Andromeda.config.components_path.sub(%r{\Aapp/views/}, "")
-        specifier.start_with?("#{base}/")
+        specifier.start_with?("#{Andromeda::Components.partial_prefix}/")
       end
 
       # One record per specifier: export name -> the name the component is
@@ -180,8 +179,7 @@ module Andromeda
       end
 
       def image(file, specifier)
-        logical = Andromeda::Assets.publish(file, content_root: @content_root)
-        image = Andromeda::Image.new(path: file, relative_path: specifier, asset: Andromeda::Assets.marker_for(logical))
+        image = Andromeda::Assets.imported_image(file, specifier, content_root: @content_root)
         @images << image
         { "$$andromeda_image" => @images.size - 1, src: image.asset, format: File.extname(file).delete_prefix(".").downcase }
       end

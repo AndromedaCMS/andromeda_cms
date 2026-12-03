@@ -11,7 +11,7 @@ module Andromeda
     # entry's html and wrapped once, when the page is served. Marked
     # html_safe because the build
     # produced this markup from content the application's own authors wrote,
-    # the same trust model Astro applies to `.md`/`.mdx` (see 13_security).
+    # the same trust model Astro applies to `.md`/`.mdx`.
     # Inside a component rendered at conversion time the asset markers are
     # left in place, for the same reason `andromeda_image_url` leaves them.
     #

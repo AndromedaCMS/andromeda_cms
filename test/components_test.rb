@@ -233,9 +233,9 @@ class ComponentsTest < Minitest::Test
     Rails.root.join("app/content/blog/with-data/index.mdx").to_s
   end
 
-  def render_with_data(body, import: 'import data from "./data.json"')
+  def render_with_data(body, import: 'import data from "./data.json"', content_root: Content::Post.base_dir)
     tree = Andromeda::Parser.parse("#{import}\n\n#{body}\n", mdx: true)
-    components = Andromeda::Components.new(tree: tree, path: data_entry_path, content_root: Content::Post.base_dir)
+    components = Andromeda::Components.new(tree: tree, path: data_entry_path, content_root: content_root)
     Andromeda::Renderer.new(components: components).render(tree).html
   end
 
@@ -271,6 +271,16 @@ class ComponentsTest < Minitest::Test
   def test_json_import_outside_the_project_raises
     error = assert_raises(Andromeda::Components::InvalidDataImportError) do
       render_with_data("{data.name}", import: 'import data from "../../../../../../../../../../etc/x.json"')
+    end
+    assert_includes error.message, "resolves outside the project"
+  end
+
+  # Without a collection's base directory the entry's own directory is the
+  # boundary; the imported file's directory would let any path through.
+  def test_json_import_outside_the_project_raises_without_a_content_root
+    error = assert_raises(Andromeda::Components::InvalidDataImportError) do
+      render_with_data("{data.name}", import: 'import data from "../../../../../../../../../../etc/x.json"',
+                                      content_root: nil)
     end
     assert_includes error.message, "resolves outside the project"
   end
@@ -326,6 +336,14 @@ class ComponentsTest < Minitest::Test
   def test_imported_image_outside_the_project_raises
     error = assert_raises(Andromeda::Components::InvalidImageImportError) do
       render_figure("import photo from '../../../../../../../../../etc/x.png'")
+    end
+
+    assert_includes error.message, "resolves outside the project"
+  end
+
+  def test_imported_image_outside_the_project_raises_without_a_content_root
+    error = assert_raises(Andromeda::Components::InvalidImageImportError) do
+      render_figure("import photo from '../../../../../../../../../etc/x.png'", content_root: nil)
     end
 
     assert_includes error.message, "resolves outside the project"
@@ -496,7 +514,6 @@ class ComponentsTest < Minitest::Test
     tree = Andromeda::Parser.parse("<Card>hi</Card>", mdx: true)
     components = Andromeda::Components.new(tree: tree, path: "app/content/blog/x.mdx")
 
-    assert_kind_of ActionController::Renderer, components.instance_variable_get(:@view)
     out = Andromeda::Renderer.new(components: components).render(tree).html
     assert_includes out, '<div class="card">hi</div>'
   end

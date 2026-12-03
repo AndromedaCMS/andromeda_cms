@@ -126,6 +126,13 @@ class StoreTest < Minitest::Test
     assert_equal "/tmp/content/hello-world.md", summary[:file_path]
   end
 
+  def test_write_entry_can_leave_the_index_to_the_caller
+    @store.write_entry(:blog, "a", payload(id: "a"), index: false)
+
+    assert_equal "a", @store.read_entry(:blog, "a")[:id]
+    assert_nil @store.read_index(:blog)
+  end
+
   def test_index_summary_does_not_include_html
     @store.write_entry(:blog, "hello-world", payload)
 
