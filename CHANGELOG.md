@@ -5,6 +5,48 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - 2026-12-03
+
+### Added
+
+- MDX runs as JavaScript, as it does in Astro, when a JavaScript runtime is
+  available: the mini_racer gem in the application's bundle, or Node 18+ on
+  the `PATH`. Expressions, `export const`/`export function`, top-level
+  `await`, and imports of `.js`, `.ts`, `.json` (default and named),
+  images and any file with `?raw` all work. Components are still rendered
+  as Rails partials, with the evaluated props. Each file runs in a fresh
+  context with a 10-second limit. See "JavaScript in MDX" in the README.
+- `config.js_runtime` (`:auto`, `:mini_racer`, `:node` or `:none`) picks
+  the runtime, and `config.node_path` the Node executable. A runtime that
+  is pinned but not available raises `Andromeda::ConfigurationError`.
+- `Andromeda::JavaScriptError` is raised for MDX whose JavaScript fails,
+  times out, or imports something that cannot be resolved, with the
+  file's path in the message.
+
+### Changed
+
+- **With mini_racer or Node available, MDX now goes through the JavaScript
+  path by default, and its HTML can differ from before**: values render
+  as Astro renders them, `$...$` stays text as in Astro's MDX, an element
+  with `slot="..."` keeps its own tag in the slot, and expressions the Ruby
+  renderer rejected now run. Set `config.js_runtime = :none` to keep the
+  Ruby renderer. Markdown (`.md`) is unaffected.
+- Sätteri is updated to satteri-ast 0.6 and satteri-arena 0.4. Parsing is
+  unchanged on the 370-file corpus.
+
+### Fixed
+
+- A heading's id includes the text of inline code in it, as in Astro:
+  `` ## `create()` `` gets `id="create"`. Inline code used to be left out,
+  which could leave the id empty.
+- A void element written in MDX, such as `<br />`, renders self-closed.
+  It used to render as `<br></br>`, which browsers read as two line breaks.
+- Link URLs are percent-encoded as Astro writes them, so `[x](#diseño)`
+  links to `#dise%C3%B1o`.
+- A list is loose, with every item's text in `<p>`, when any one of its
+  items contains a blank line, as in Astro. Only the list's own flag used
+  to count.
+
 ## [0.9.0] - 2026-12-02
 
 ### Added
@@ -342,6 +384,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generators: `andromeda:install`, `andromeda:collection`,
   `andromeda:component` and `andromeda:import_astro`.
 
+[0.10.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.10.0
 [0.9.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.9.0
 [0.8.1]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.8.1
 [0.8.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.8.0
