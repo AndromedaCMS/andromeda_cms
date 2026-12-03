@@ -224,6 +224,23 @@ module ScriptDocumentTests
     assert_match(/only \?raw/, assert_raises(Andromeda::JavaScriptError) { html(%(import u from "./style.css?url"\n\n{u}\n)) }.message)
   end
 
+  def test_files_that_hold_secrets_cannot_be_imported
+    write("config/master.key", "0123456789abcdef")
+    write("content/.env", "SECRET=1")
+
+    [%(import k from "/config/master.key?raw"), %(import e from "./.env?raw"), %(import e from "/content/.env?raw")].each do |statement|
+      error = assert_raises(Andromeda::JavaScriptError) { html("#{statement}\n\n{k}\n") }
+
+      assert_match(/private file/, error.message)
+    end
+  end
+
+  def test_modules_run_in_strict_mode
+    assert_raises(Andromeda::JavaScriptError) do
+      html("export const x = (() => { undeclaredName = 1; return 1 })()\n\n{x}\n")
+    end
+  end
+
   def test_package_imports_are_components_only
     error = assert_raises(Andromeda::JavaScriptError) do
       html(%(import { format } from "date-fns"\n\n{format}\n))
@@ -317,4 +334,52 @@ class ScriptDocumentNodeTest < Minitest::Test
 
   def runtime = @runtime ||= Andromeda::Script::NodeRuntime.new
   def short_timeout_runtime = Andromeda::Script::NodeRuntime.new(timeout: 1)
+
+  # MDX runs in a vm context without `process`, so the environment Node is
+  # started with is checked directly.
+  def test_only_allowlisted_environment_variables_reach_node
+    previous = ENV.to_h.slice("ANDROMEDA_TEST_SECRET")
+    ENV["ANDROMEDA_TEST_SECRET"] = "s3cret"
+
+    environment = Andromeda::Script::NodeRuntime.new.send(:environment)
+    refute environment.key?("ANDROMEDA_TEST_SECRET")
+    assert_equal ENV["PATH"], environment["PATH"]
+    assert_empty environment.keys - Andromeda::Script::NodeRuntime::ENV_NAMES
+    assert_equal "ok", html("{\"ok\"}\n"), "Node starts with the restricted environment"
+  ensure
+    ENV.delete("ANDROMEDA_TEST_SECRET")
+    previous.each { |name, value| ENV[name] = value }
+  end
+
+  def test_a_render_that_was_interrupted_does_not_leak_its_answer_into_the_next
+    html("{1}\n")
+    first_thread = @runtime.instance_variable_get(:@wait_thread)
+    @runtime.define_singleton_method(:read_line) { raise RuntimeError, "interrupted" }
+
+    assert_raises(RuntimeError) { html("{\"old\"}\n") }
+    assert_nil @runtime.instance_variable_get(:@wait_thread)
+
+    @runtime.singleton_class.send(:remove_method, :read_line)
+    assert_equal "new", html("{\"new\"}\n")
+    refute_equal first_thread.pid, @runtime.instance_variable_get(:@wait_thread).pid
+  end
+
+  def test_a_forked_child_closes_the_pipes_it_inherited
+    html("{1}\n")
+    parent_pid = @runtime.instance_variable_get(:@pid)
+    parent_thread = @runtime.instance_variable_get(:@wait_thread)
+    pipes = %i[@stdin @stdout @stderr].map { |name| @runtime.instance_variable_get(name) }
+
+    @runtime.instance_variable_set(:@pid, parent_pid + 1)
+    assert_equal "2", html("{2}\n")
+
+    assert(pipes.all?(&:closed?), "the inherited pipes should have been closed")
+  ensure
+    @runtime&.shutdown
+    begin
+      Process.kill("KILL", parent_thread.pid) if parent_thread&.alive?
+    rescue Errno::ESRCH
+      nil
+    end
+  end
 end

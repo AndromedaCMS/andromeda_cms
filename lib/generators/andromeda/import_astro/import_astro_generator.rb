@@ -43,6 +43,18 @@ module Andromeda
       CLASS_NAME_RE = /\A[A-Z][A-Za-z0-9_]*\z/.freeze
       RESERVED_CLASS_NAMES = %w[BEGIN END].freeze
 
+      # What `src/assets` may contribute to `app/assets`: static files the
+      # asset pipeline serves as they are. Anything else is left out, above
+      # all a template such as `x.css.erb`, which Sprockets would run as Ruby
+      # during assets:precompile.
+      ASSET_EXTENSIONS = %w[
+        .png .jpg .jpeg .gif .webp .avif .svg .ico .bmp
+        .woff .woff2 .ttf .otf .eot
+        .css
+        .mp4 .webm .mp3 .ogg .wav
+        .pdf
+      ].freeze
+
       def import
         # Thor's own options Hash is frozen by the time a command runs, so
         # `--dry-run` is translated into Thor's built-in `--pretend`
@@ -53,7 +65,7 @@ module Andromeda
 
         @report = {
           copied: [], frontmatter_renames: [], import_rewrites: [],
-          models: [], stubs: [], unsupported_schema: [], unsupported_expressions: [],
+          models: [], stubs: [], unsupported_schema: [], unsupported_expressions: [], build_time_code: [],
           schema_json_used: [], notes: []
         }
 
@@ -227,6 +239,9 @@ module Andromeda
         @report[:unsupported_expressions].concat(
           ImportAstro::MdxContentScanner.unsupported_expressions(source, path: dest)
         )
+        @report[:build_time_code].concat(
+          ImportAstro::MdxContentScanner.build_time_code(source, path: dest)
+        )
       end
 
       def copy_assets
@@ -247,6 +262,12 @@ module Andromeda
           end
 
           relative = src.delete_prefix("#{assets_root}/")
+          unless ASSET_EXTENSIONS.include?(File.extname(src).downcase)
+            @report[:notes] << "src/assets/#{one_line(relative)}: not copied -- only images, fonts, CSS, " \
+                               "audio, video and PDF files are copied into app/assets"
+            next
+          end
+
           dest = "app/assets/#{relative}"
           create_file dest, File.binread(src)
           @report[:copied] << dest
@@ -395,6 +416,12 @@ module Andromeda
         say "Needs a human:"
         report_section "  Unmapped schema fields", @report[:unsupported_schema], indent: "    "
         report_section "  Expressions the renderer cannot evaluate", @report[:unsupported_expressions], indent: "    "
+        unless @report[:build_time_code].empty?
+          say "  Code that runs at build time (andromeda:build, or an entry's first view in development),"
+          say "  with the access of the process that runs it -- read it before building:"
+          @report[:build_time_code].each { |item| say "    #{printable(item)}" }
+          say ""
+        end
         report_section "  Notes", @report[:notes], indent: "    "
       end
 

@@ -16,6 +16,15 @@ module Andromeda
     # logical asset path the view helpers resolve.
     DIRECTORY = "andromeda"
 
+    # The only files `publish` copies. A Markdown image or an `image()`
+    # attribute is a path an author types, and the copy lands in a public
+    # directory: without this, `![x](../../config/master.key)` would ship
+    # the key.
+    IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .gif .webp .avif .svg].freeze
+
+    OUTSIDE = "resolves outside the project"
+    PRIVATE = "is a private file (files under config/, dotfiles and .key files are never published or imported)"
+
     module_function
 
     # Copies `source` under the builds directory and returns its logical path
@@ -28,6 +37,9 @@ module Andromeda
     def publish(source, content_root:)
       logical = logical_path(source, content_root: content_root)
       return nil if logical.nil?
+      # The link's target counts too: `cover.png -> ../../Gemfile` is not an
+      # image.
+      return nil unless image?(source) && image?(real_path(File.expand_path(source)))
 
       return logical if asset_pipeline_path(File.expand_path(source))
 
@@ -119,16 +131,42 @@ module Andromeda
       nil
     end
 
-    def logical_path(source, content_root:)
+    # @return [Boolean] whether `path` has one of IMAGE_EXTENSIONS.
+    def image?(path)
+      IMAGE_EXTENSIONS.include?(File.extname(path.to_s).downcase)
+    end
+
+    # Why `source` may not be published or imported, or nil when it may.
+    # Callers check this before the file's existence, so a crafted path
+    # never learns whether something outside the project exists.
+    #
+    # @return [String, nil] OUTSIDE or PRIVATE.
+    def refusal(source, content_root:)
       source = File.expand_path(source)
-      root = File.expand_path(content_root)
-      project = project_root
+      boundaries = [File.expand_path(project_root), File.expand_path(content_root)]
 
       # Nothing outside the project (or the content root, when a collection
       # lives elsewhere) may be published: a `../` chain in a content file
-      # must not expose an arbitrary file on the machine.
-      inside = [project, root].any? { |boundary| source.start_with?("#{boundary}#{File::SEPARATOR}") }
-      return nil unless inside
+      # must not expose an arbitrary file on the machine. The real path is
+      # checked as well, so a committed symlink (`cover.png -> ~/.ssh/id_rsa`)
+      # cannot point the copy elsewhere.
+      return OUTSIDE unless boundaries.any? { |boundary| within?(source, boundary) }
+
+      real = real_path(source)
+      real_boundaries = boundaries.map { |boundary| real_path(boundary) }
+      return OUTSIDE unless real_boundaries.any? { |boundary| within?(real, boundary) }
+
+      return PRIVATE if private_file?(source, *boundaries) || private_file?(real, *real_boundaries)
+
+      nil
+    end
+
+    def logical_path(source, content_root:)
+      return nil if refusal(source, content_root: content_root)
+
+      source = File.expand_path(source)
+      root = File.expand_path(content_root)
+      project = File.expand_path(project_root)
 
       if source.start_with?("#{root}#{File::SEPARATOR}")
         File.join(DIRECTORY, File.basename(root), source.delete_prefix("#{root}#{File::SEPARATOR}"))
@@ -143,10 +181,42 @@ module Andromeda
       end
     end
 
+    def within?(path, boundary)
+      path.start_with?("#{boundary}#{File::SEPARATOR}")
+    end
+
+    # Files no content may reach, wherever the import or image points:
+    # the application's secrets live under `config/` (master.key,
+    # credentials), in dotfiles (`.env`) and in key files. Imported Astro
+    # content is trusted once imported, so this is the minimum defense
+    # rather than a sandbox.
+    def private_file?(path, project, root)
+      return true if File.extname(path).casecmp?(".key")
+
+      relative =
+        if within?(path, project) then path.delete_prefix("#{project}#{File::SEPARATOR}")
+        elsif within?(path, root) then path.delete_prefix("#{root}#{File::SEPARATOR}")
+        end
+      return false if relative.nil?
+
+      segments = relative.split(File::SEPARATOR)
+      segments.any? { |segment| segment.start_with?(".") } || (within?(path, project) && segments.first == "config")
+    end
+
+    # The path with every symlink resolved. A file that does not exist yet
+    # resolves through its nearest existing parent, so the check still
+    # applies before the existence check.
+    def real_path(path)
+      File.realpath(path)
+    rescue SystemCallError
+      parent = File.dirname(path)
+      parent == path ? path : File.join(real_path(parent), File.basename(path))
+    end
+
     # A file the asset pipeline already serves needs no copy -- returning its
     # logical path lets `asset_path` digest the original in place.
     def asset_pipeline_path(source)
-      assets_root = File.join(project_root, "app/assets")
+      assets_root = File.join(File.expand_path(project_root), "app/assets")
       return nil unless source.start_with?("#{assets_root}#{File::SEPARATOR}")
 
       relative = source.delete_prefix("#{assets_root}#{File::SEPARATOR}")

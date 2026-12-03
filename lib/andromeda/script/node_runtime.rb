@@ -15,6 +15,13 @@ module Andromeda
       # How long one file may run, in seconds.
       TIMEOUT = 10
 
+      # The only environment Node gets: enough to find executables and temp
+      # files and to format dates and text, and nothing that could hold a
+      # secret. MDX runs in a `vm` context without `process`, so this is for
+      # code that reaches out of it (`vm` is not a sandbox): it must not find
+      # RAILS_MASTER_KEY or a cloud credential there.
+      ENV_NAMES = %w[PATH HOME TMPDIR TZ LANG LC_ALL LC_CTYPE].freeze
+
       # Node 18 is the oldest release line that has everything node_host.js
       # and runtime.js use.
       MINIMUM_MAJOR_VERSION = 18
@@ -63,16 +70,22 @@ module Andromeda
       def render(input)
         @mutex.synchronize do
           start unless running?
+          answered = false
           begin
             @stdin.write(input, "\n")
             @stdin.flush
-            read_line
-          rescue JavaScriptError
-            stop
-            raise
+            line = read_line
+            answered = true
+            line
           rescue IOError, SystemCallError => e
-            stop
             raise JavaScriptError, "Node stopped (#{e.class}): #{stderr_tail}"
+          ensure
+            # Whatever interrupted the exchange -- an error, a timeout, or an
+            # exception raised into this thread from outside (Rack::Timeout's
+            # Thread#raise) -- Node may still answer this request later, and
+            # the next render would read that answer as its own. Starting a
+            # fresh process is the only way to be sure it does not.
+            stop unless answered
           end
         end
       end
@@ -90,7 +103,8 @@ module Andromeda
       end
 
       def start
-        @stdin, @stdout, @stderr, @wait_thread = Open3.popen3(@node, HOST_JS)
+        close_inherited_pipes
+        @stdin, @stdout, @stderr, @wait_thread = Open3.popen3(environment, @node, HOST_JS, unsetenv_others: true)
         @pid = Process.pid
         @stdin.binmode
         @stdout.binmode
@@ -101,6 +115,20 @@ module Andromeda
         rescue IOError
           nil
         end
+      end
+
+      # After a fork, the pipes to the parent's Node are still open here.
+      # The process is the parent's to stop, but this copy of its pipes would
+      # otherwise leak and keep the parent's Node from seeing its stdin close.
+      def close_inherited_pipes
+        return if @pid.nil? || @pid == Process.pid
+
+        [@stdin, @stdout, @stderr].each { |io| io.close if io && !io.closed? }
+        @wait_thread = nil
+      end
+
+      def environment
+        ENV_NAMES.each_with_object({}) { |name, env| env[name] = ENV[name] if ENV.key?(name) }
       end
 
       def read_line

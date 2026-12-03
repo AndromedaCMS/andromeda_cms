@@ -518,4 +518,31 @@ class FrontmatterTest < Minitest::Test
     assert_match(/aliases expand to more than/, error.message)
     assert_equal "bomb.md", error.path
   end
+
+  def test_ruby_tags_are_a_syntax_error_not_a_psych_exception
+    ["a: !ruby/sym foo", "a: !ruby/object:Object {}"].each do |line|
+      error = assert_raises(Andromeda::SyntaxError, line) do
+        Andromeda::Frontmatter.parse("---\n#{line}\n---\nbody\n", path: "tag.md")
+      end
+      assert_equal "tag.md", error.path
+    end
+  end
+
+  def test_an_undefined_alias_is_a_syntax_error
+    assert_raises(Andromeda::SyntaxError) do
+      Andromeda::Frontmatter.parse("---\na: *nope\n---\nbody\n", path: "alias.md")
+    end
+  end
+
+  def test_nesting_deeper_than_one_hundred_levels_is_a_syntax_error
+    deep = "#{'[' * 150}1#{']' * 150}"
+    error = assert_raises(Andromeda::SyntaxError) do
+      Andromeda::Frontmatter.parse("---\na: #{deep}\n---\nbody\n", path: "deep.md")
+    end
+    assert_match(/nested more than 100/, error.message)
+
+    shallow = "#{'[' * 50}1#{']' * 50}"
+    data, = Andromeda::Frontmatter.parse("---\na: #{shallow}\n---\nbody\n", path: "ok.md")
+    assert_kind_of Array, data["a"]
+  end
 end

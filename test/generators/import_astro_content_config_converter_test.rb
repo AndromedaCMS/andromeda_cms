@@ -131,6 +131,22 @@ module Generators
       end
     end
 
+    test "a brace pattern that spells .. is replaced and noted" do
+      collection = parse_blog("glob({ pattern: '{..}/{..}/*.md', base: './src/content/blog' })")
+
+      assert_equal "**/*.{md,mdx}", collection.pattern
+      assert collection.notes.any? { |note| note.include?("reaches outside") }, collection.notes.inspect
+    end
+
+    test "ordinary brace and bracket patterns are kept as they are" do
+      ["**/[^_]*.{md,mdx}", "**/*.{md,mdx}"].each do |pattern|
+        collection = parse_blog("glob({ pattern: '#{pattern}', base: './src/content/blog' })")
+
+        assert_equal pattern, collection.pattern
+        refute collection.notes.any? { |note| note.include?("outside") }, collection.notes.inspect
+      end
+    end
+
     test "a pattern that stays inside the collection directory is unchanged" do
       assert_equal "**/*.md", parse_blog("glob({ pattern: '**/*.md', base: './src/content/blog' })").pattern
       assert_equal "posts/**/*.md", parse_blog("glob({ pattern: 'posts/**/*.md', base: './src/content/blog' })").pattern

@@ -20,6 +20,17 @@ abort "no corpus at #{CORPUS_DIR} -- run test/fetch_corpus.sh first" unless Dir.
 files = Dir["#{CORPUS_DIR}/**/*.{md,mdx}"].sort
 abort "no content found under #{CORPUS_DIR}" if files.empty?
 
+# Starlight's directives (`:::tip{icon="heart"}`) need its remark plugin,
+# which Andromeda does not have. Without it MDX reads `{icon="heart"}` as an
+# expression assigning an undeclared name, which throws in strict mode, as it
+# does in Astro without the plugin. The corpus is fetched from upstream's
+# main branch, so which pages do this changes; the failure is recognized by
+# its cause rather than by file name.
+def directive_attribute_failure?(message, source)
+  name = message[/ReferenceError: ([A-Za-z_$][\w$]*) is not defined/, 1]
+  !name.nil? && source.match?(/^\s*:{2,}[\w-]+(?:\[[^\]\n]*\])?\{[^}\n]*\b#{Regexp.escape(name)}=/)
+end
+
 # Components are not the subject here; every tag resolves to the same stand-in
 # so a missing partial cannot mask a parser regression.
 stub_components = Class.new do
@@ -55,6 +66,7 @@ if script_runtime
   Andromeda.config.project_root = CORPUS_DIR
   mdx_files = files.select { |path| path.end_with?(".mdx") }
   skipped = 0
+  expected_failures = 0
   started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   mdx_files.each do |path|
     data, body = Andromeda::Frontmatter.parse(File.read(path), path: path)
@@ -65,11 +77,15 @@ if script_runtime
   rescue StandardError => e
     next skipped += 1 if e.is_a?(Andromeda::JavaScriptError) && e.message.include?("cannot import")
 
-    failures << "#{path} (#{script_runtime.name}): #{e.class}: #{e.message.lines.first.to_s.strip}"
+    message = e.message.lines.first.to_s.strip
+    next expected_failures += 1 if directive_attribute_failure?(message, File.read(path))
+
+    failures << "#{path} (#{script_runtime.name}): #{e.class}: #{message}"
   end
   elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
-  puts format("corpus: %d MDX files run on %s in %.1fs (%.2f ms/file), %d skipped for a missing import",
-              mdx_files.size, script_runtime.name, elapsed, elapsed * 1000 / mdx_files.size, skipped)
+  puts format("corpus: %d MDX files run on %s in %.1fs (%.2f ms/file), %d skipped for a missing import, " \
+              "%d failed as expected",
+              mdx_files.size, script_runtime.name, elapsed, elapsed * 1000 / mdx_files.size, skipped, expected_failures)
   Andromeda::Script.reset!
 end
 

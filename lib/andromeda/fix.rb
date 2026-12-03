@@ -1,5 +1,8 @@
 # frozen_string_literal: true
 
+require "psych"
+require "set"
+
 module Andromeda
   # Rewrites frontmatter keys that are not snake_case, the one migration
   # step content copied from an Astro project reliably needs.
@@ -33,15 +36,16 @@ module Andromeda
     # @return [Array(String, Array<Array(String, String)>)] the rewritten
     #   source and the renames applied to it.
     def fix_source(source)
-      frontmatter, _format, = Andromeda::Frontmatter.split(source)
+      frontmatter, format, = Andromeda::Frontmatter.split(source)
       return [source, []] if frontmatter.nil?
 
+      key_lines = top_level_key_lines(frontmatter, format)
       renames = []
-      fixed_frontmatter = frontmatter.lines.map do |line|
+      fixed_frontmatter = frontmatter.lines.each_with_index.map do |line, index|
         match = KEY_LINE.match(line)
         # Only top-level keys are renamed: an indented key belongs to a
         # nested structure whose shape the schema does not describe.
-        next line unless match && match[1].empty?
+        next line unless match && match[1].empty? && key_lines.include?(index)
 
         key = match[3]
         snake = snake_case(key)
@@ -56,6 +60,29 @@ module Andromeda
       [source.sub(frontmatter) { fixed_frontmatter }, renames]
     end
 
+    # 0-based lines of `frontmatter` that hold a top-level key. An unindented
+    # `fooBar: x` can also be text inside a YAML block scalar, or a key of a
+    # TOML table (`[seo]`), and renaming those would change the content.
+    #
+    # @return [Set<Integer>, Range]
+    def top_level_key_lines(frontmatter, format)
+      lines = frontmatter.lines
+      if format == :toml
+        # Keys after the first table header belong to that table.
+        first_table = lines.index { |line| line.match?(/\A\s*\[/) } || lines.size
+        return (0...first_table)
+      end
+
+      root = Psych.parse(frontmatter)&.root
+      return Set.new unless root.is_a?(Psych::Nodes::Mapping)
+
+      Set.new(root.children.each_slice(2).map { |key, _value| key.start_line if key.is_a?(Psych::Nodes::Scalar) }.compact)
+    rescue Psych::Exception
+      # Nothing is renamed in frontmatter that does not parse; andromeda:check
+      # reports the syntax error.
+      Set.new
+    end
+
     def snake_case(key)
       key
         .gsub("-", "_")
@@ -66,7 +93,7 @@ module Andromeda
 
     def content_files(entry_classes)
       entry_classes.flat_map do |entry_class|
-        Dir.glob(File.join(entry_class.base_dir, entry_class.pattern)).sort
+        Andromeda::Loader.glob(entry_class.base_dir, entry_class.pattern)
       end
     end
   end

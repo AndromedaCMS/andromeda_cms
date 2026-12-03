@@ -15,7 +15,13 @@ module Andromeda
     attr_accessor :entry_namespace
 
     # Directory holding the partials MDX components resolve to.
-    attr_accessor :components_path
+    attr_reader :components_path
+
+    # A trailing slash would make every import fail the "inside the
+    # components directory" check, which compares against `path + "/"`.
+    def components_path=(path)
+      @components_path = path.is_a?(String) && path.length > 1 ? path.chomp("/") : path
+    end
 
     # Where `andromeda:build` writes converted content. Hidden and ignored by
     # git, like Astro's own `.astro/`.

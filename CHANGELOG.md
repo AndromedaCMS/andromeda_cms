@@ -5,6 +5,86 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-12-03
+
+### Added
+
+- `andromeda:import_astro` lists every `import` and `export` statement in
+  the copied MDX under "Code that runs at build time", marking `?raw`
+  imports and paths from the project root. That code runs when an entry is
+  converted, so read the list before building a theme you did not write.
+  The README's "Migrating from Astro" now says how imported content is
+  trusted.
+
+### Changed
+
+- **Imports, Markdown images and `image()` attributes can no longer reach
+  files under `config/`, dotfiles such as `.env`, or `.key` files**, and
+  a symlink is followed before deciding whether a file is inside the
+  project. Content that referred to such a file now fails to build with a
+  "private file" error.
+- **A Markdown image or an `image()` attribute must be a `.png`, `.jpg`,
+  `.jpeg`, `.gif`, `.webp`, `.avif` or `.svg` file**, as an imported image
+  already had to be. Any other file next to the content used to be copied
+  into the public assets.
+- **Imported JavaScript and MDX run in strict mode**, as ES modules do in
+  Astro. Assigning to an undeclared name now throws instead of creating a
+  global.
+- **A collection's pattern only matches files whose real path is inside
+  its base directory.** `{..}` in a pattern, or a symlink pointing out of
+  the collection, used to pull in files from elsewhere; this applies to
+  loading, to the development reload check and to `andromeda:fix`.
+- **An entry whose id is `_index` is an error**, as a duplicate id is. It
+  used to overwrite the collection's index and fail the build.
+- `andromeda:import_astro` replaces a pattern that spells `..` with brace
+  or bracket syntax, and copies from `src/assets` only images, fonts, CSS,
+  audio, video and PDF files. Anything else, such as a `.css.erb` that
+  Sprockets would run, is listed in the report instead.
+- The Node runtime starts with only `PATH`, `HOME`, `TMPDIR`, `TZ`, `LANG`,
+  `LC_ALL` and `LC_CTYPE` from the environment. MDX cannot see `process`,
+  so this changes nothing for it; code that reaches out of Node's `vm`
+  context no longer finds secrets such as `RAILS_MASTER_KEY` there.
+- `andromeda:build` lists an exception raised by a partial (a
+  `NoMethodError`, say) with the other problems, with the file and line in
+  the application where it was raised, instead of stopping at the first
+  file. In development it is still raised.
+- An attribute written in MDX may not start with `data-andromeda-`; those
+  names mark headings, code blocks and images for the JavaScript path.
+
+### Fixed
+
+- Content that is not valid UTF-8, a `!ruby/...` tag, an undefined alias,
+  YAML nested more than 100 levels, or a slug with a control character is
+  reported as a problem with that file. Each used to end the build with an
+  exception that did not name the file.
+- `{true}` and `{false}` on an HTML element render as in Astro when MDX
+  goes through the Ruby renderer: `aria-hidden={true}` is
+  `aria-hidden="true"`, and a boolean attribute such as `hidden` is written
+  bare or left out. `true` used to give an empty value, and `false` dropped
+  the attribute.
+- A footnote label is percent-encoded and escaped in its ids and links, so
+  a quote in it no longer breaks the attribute.
+- Link URLs are percent-encoded the same way whatever matched before. The
+  character class read part of itself as an interpolated variable, so the
+  result depended on the previous regexp match and could raise
+  `RegexpError`, and a quote was left unencoded.
+- An author's `data-andromeda-code` attribute no longer replaces the
+  element with a highlighted code block.
+- `andromeda:fix` renames only top-level frontmatter keys: lines inside a
+  multi-line YAML string and keys of a TOML table are left alone.
+- Rails' view annotations (`<!-- BEGIN ... -->`) are removed from a
+  partial's output instead of being switched off while it renders. The
+  switch did not reach a partial Rails had already compiled with them, and
+  turned them off for other threads.
+- After an interrupted render (a `Rack::Timeout`, say), the Node runtime
+  restarts instead of handing the stale answer to the next file.
+- A forked process closes the pipes to its parent's Node instead of
+  leaking them.
+- A Hash in frontmatter with a `__type` key is stored and read back as the
+  same Hash. It used to come back as a reference or an image.
+- `config.components_path` may end with `/`. It used to make every
+  component import fail.
+
 ## [0.10.0] - 2026-12-03
 
 ### Added
@@ -384,6 +464,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generators: `andromeda:install`, `andromeda:collection`,
   `andromeda:component` and `andromeda:import_astro`.
 
+[0.11.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.11.0
 [0.10.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.10.0
 [0.9.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.9.0
 [0.8.1]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.8.1

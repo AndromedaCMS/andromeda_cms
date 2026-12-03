@@ -84,13 +84,14 @@ module Andromeda
     # percent-encoded as UTF-8, except an existing `%XX` escape. This is
     # micromark's `normalizeUri`, which Astro applies to link URLs, so
     # `[x](#diseño)` links to `#dise%C3%B1o`, the form browsers send.
-    URI_SAFE = /[!#$&-;=?-Z_a-z~]/
+    # `\#` is escaped: in a regexp literal `#$&` interpolates the last match.
+    URI_SAFE = /[!\#$&-;=?-Z_a-z~]/
 
     # @param url [String]
     # @return [String] `url` normalized as Astro writes a link's href.
     def self.normalize_uri(url)
       url = url.to_s
-      return url if url.match?(/\A[!#$&-;=?-Z_a-z~]*\z/) && !url.include?("%")
+      return url if url.match?(/\A[!\#$&-;=?-Z_a-z~]*\z/) && !url.include?("%")
 
       out = +""
       index = 0
@@ -278,8 +279,16 @@ module Andromeda
       @footnote_ref_counts[id] += 1
       suffix = @footnote_ref_counts[id] == 1 ? "" : "-#{@footnote_ref_counts[id]}"
 
-      %(<sup><a href="#user-content-fn-#{id}" id="user-content-fnref-#{id}#{suffix}" ) +
+      safe = footnote_attr(id)
+      %(<sup><a href="#user-content-fn-#{safe}" id="user-content-fnref-#{safe}#{suffix}" ) +
         %(data-footnote-ref="" aria-describedby="footnote-label">#{index}</a></sup>)
+    end
+
+    # remark-rehype writes a footnote label through normalizeUri, so
+    # `[^q"x]` and `[^a b]` give `q%22x` and `a%20b`; escaping keeps an `&`
+    # from starting a character reference.
+    def footnote_attr(id)
+      Renderer.escape_attr(Renderer.normalize_uri(id))
     end
 
     def render_footnotes_section
@@ -304,7 +313,7 @@ module Andromeda
         body_parts << "<p>#{backrefs}</p>\n"
       end
 
-      "<li id=\"user-content-fn-#{id}\">\n#{body_parts.join}</li>\n"
+      "<li id=\"user-content-fn-#{footnote_attr(id)}\">\n#{body_parts.join}</li>\n"
     end
 
     def footnote_backrefs(id)
@@ -314,7 +323,7 @@ module Andromeda
       (1..count).map { |n|
         suffix = n == 1 ? "" : "-#{n}"
         label = n == 1 ? "Back to reference 1" : "Back to reference 1-#{n}"
-        %( <a href="#user-content-fnref-#{id}#{suffix}" data-footnote-backref="" ) +
+        %( <a href="#user-content-fnref-#{footnote_attr(id)}#{suffix}" data-footnote-backref="" ) +
           %(aria-label="#{label}" class="data-footnote-backref">↩</a>)
       }.join
     end
@@ -392,12 +401,23 @@ module Andromeda
       end.join
     end
 
+    # HTML's boolean attributes: present means true. The same list as
+    # runtime.js's BOOLEAN_ATTRIBUTES (Astro's), so both renderers agree.
+    BOOLEAN_ATTRIBUTES = /\A(?:allowfullscreen|async|autofocus|autoplay|checked|controls|default|defer|disabled|disablepictureinpicture|disableremoteplayback|formnovalidate|inert|loop|muted|nomodule|novalidate|open|playsinline|readonly|required|reversed|scoped|seamless|selected|itemscope)\z/i
+    # Boolean only when given a boolean: `hidden="until-found"` is a value.
+    BOOLEAN_WHEN_BOOLEAN = %w[hidden popover download].freeze
+
+    # As Astro's addAttribute: a boolean attribute is written bare or left
+    # out, and any other attribute keeps a boolean as text, so
+    # `aria-hidden={true}` stays `aria-hidden="true"` rather than an empty
+    # value ARIA reads as unset.
     def html_attribute(name, value)
-      case value
-      when true then %( #{name}="")
-      when false, nil then "" # JSX/HTML convention: a falsy prop means "omit the attribute"
-      else %( #{name}="#{Renderer.escape_attr(value)}")
-      end
+      return "" if value.nil?
+
+      boolean = name.match?(BOOLEAN_ATTRIBUTES) || (BOOLEAN_WHEN_BOOLEAN.include?(name) && [true, false].include?(value))
+      return value ? %( #{name}) : "" if boolean
+
+      %( #{name}="#{Renderer.escape_attr(value)}")
     end
 
     # @param evaluate [Boolean] true for a plain HTML element: an expression

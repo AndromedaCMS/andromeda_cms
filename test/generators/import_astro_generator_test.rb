@@ -569,5 +569,60 @@ module Generators
         refute_includes report, "\e"
       end
     end
+
+    test "only static files from src/assets are copied into app/assets" do
+      with_project_and_outside do |astro_root, _outside|
+        FileUtils.mkdir_p(File.join(astro_root, "src/assets"))
+        File.write(File.join(astro_root, "src/assets/x.css.erb"), "<%= system('id') %>")
+        File.write(File.join(astro_root, "src/assets/a.js"), "alert(1)")
+        File.write(File.join(astro_root, "src/assets/logo.png"), "png")
+        File.write(File.join(astro_root, "src/assets/site.css"), "a{}")
+
+        output = run_generator [astro_root]
+
+        assert_no_file "app/assets/x.css.erb"
+        assert_no_file "app/assets/a.js"
+        assert_file "app/assets/logo.png"
+        assert_file "app/assets/site.css"
+        assert_match(%r{src/assets/x\.css\.erb: not copied}, output)
+        assert_match(%r{src/assets/a\.js: not copied}, output)
+      end
+    end
+
+    test "the report lists the code an imported mdx file runs at build time" do
+      with_project_and_outside do |astro_root, _outside|
+        File.write(File.join(astro_root, "src/content/blog/page.mdx"), <<~MDX)
+          ---
+          title: Page
+          ---
+          import data from "./data.json"
+          import k from "/config/master.key?raw"
+
+          {data.x}
+        MDX
+
+        output = run_generator [astro_root]
+        report = output[/Astro import complete.*/m]
+
+        assert_includes report, "Code that runs at build time"
+        assert_match(%r{app/content/blog/page\.mdx:\d+: import data from "\./data\.json"$}, report)
+        line = report.lines.find { |l| l.include?("master.key") }
+        assert_includes line, "reads a file's text"
+        assert_includes line, "path from the project root"
+        refute_includes report.lines.find { |l| l.include?("data.json") }, "reads a file's text"
+      end
+    end
+
+    test "MdxContentScanner.build_time_code lists every import and export with its line" do
+      scanner = Andromeda::Generators::ImportAstro::MdxContentScanner
+      source = "import a from \"./a.json\"\nimport k from \"/config/master.key?raw\"\nexport const x = 1\n\n# Title\n"
+
+      assert_equal [
+        "p.mdx:1: import a from \"./a.json\"",
+        "p.mdx:2: import k from \"/config/master.key?raw\" [reads a file's text, path from the project root]",
+        "p.mdx:3: export const x = 1"
+      ], scanner.build_time_code(source, path: "p.mdx")
+      assert_empty scanner.build_time_code("# Just text\n", path: "p.mdx")
+    end
   end
 end

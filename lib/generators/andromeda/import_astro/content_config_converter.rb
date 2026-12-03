@@ -169,8 +169,14 @@ module Andromeda
           [pattern, notes]
         end
 
+        # Brace and bracket syntax can spell `..` without writing it
+        # (`{..}/{..}/x`, `[.][.]/x`), so the check looks at the pattern with
+        # those characters removed. That also catches a harmless `a..b.md`,
+        # which only costs the pattern being replaced and reported.
+        # Andromeda::Loader.glob checks real paths at runtime as well.
         def escapes_base?(pattern)
-          pattern.start_with?("/", "~") || pattern.split(%r{[/\\]}).include?("..")
+          flattened = pattern.delete("{}[],")
+          pattern.start_with?("/", "~") || flattened.start_with?("/", "~") || flattened.include?("..")
         end
 
         def backticked(elements)

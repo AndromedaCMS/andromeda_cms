@@ -13,7 +13,9 @@ module Andromeda
       # - every `{...}` expression that `Andromeda::Components::
       #   StaticExpression` -- the same evaluator the real renderer uses --
       #   cannot evaluate, for the migration report's "expressions the
-      #   renderer cannot evaluate" section.
+      #   renderer cannot evaluate" section, and
+      # - every ESM `import`/`export` statement, for the report's "code that
+      #   runs at build time" section.
       #
       # This only inspects the tree; it never renders anything, so it needs
       # no view layer and works the same whether or not the host app has
@@ -74,6 +76,43 @@ module Andromeda
           end
 
           problems
+        rescue Andromeda::SyntaxError, Andromeda::ParserError
+          []
+        end
+
+        STATEMENT_START_RE = /\A\s*(?:import|export)\b/
+        ROOT_SPECIFIER_RE = /(?:\bfrom|\bimport)\s*["']\//
+        private_constant :STATEMENT_START_RE, :ROOT_SPECIFIER_RE
+
+        # A copied `.mdx` file's `import`/`export` statements run as
+        # JavaScript when the entry is converted (`andromeda:build`, or its
+        # first view in development), with the access of the process that
+        # runs them. They are listed so whoever imports a theme can read them
+        # before building; `?raw` and `/`-rooted imports, which read other
+        # files of the project, are marked.
+        #
+        # @return [Array<String>] one line per statement, `"path:line: text"`.
+        def build_time_code(source, path:)
+          tree = Andromeda::Parser.parse(source, mdx: true, path: path)
+          statements = []
+
+          walk(tree) do |node|
+            next unless node[:type] == "mdxjsEsm"
+
+            first_line = node.dig(:position, :start, :line).to_i
+            lines = node[:value].to_s.lines
+            starts = lines.each_index.select { |index| lines[index].match?(STATEMENT_START_RE) }
+            starts.each_with_index do |start, position|
+              text = lines[start...(starts[position + 1] || lines.size)].join
+              marks = []
+              marks << "reads a file's text" if text.include?("?raw")
+              marks << "path from the project root" if text.match?(ROOT_SPECIFIER_RE)
+              suffix = marks.empty? ? "" : " [#{marks.join(', ')}]"
+              statements << "#{path}:#{first_line + start}: #{lines[start].strip}#{suffix}"
+            end
+          end
+
+          statements
         rescue Andromeda::SyntaxError, Andromeda::ParserError
           []
         end

@@ -20,6 +20,10 @@ module Andromeda
   # underneath it, deliberately kept ignorant of Parser/Renderer so it can be
   # tested with plain Hashes instead of real content files.
   class Store
+    # The index's file name, without `.json`. An entry with this id would
+    # be written over the index, so the Loader refuses it.
+    INDEX_ID = "_index"
+
     # @param build_path [String] absolute, or relative to Rails.root (or the
     #   current working directory outside Rails) -- same convention
     #   `Andromeda::Entry.collection`'s `base:` uses for `resolve_base`.
@@ -118,7 +122,7 @@ module Andromeda
     # @param collection [Symbol, String]
     # @return [String] absolute path to `<build_path>/<collection>/_index.json`.
     def index_path(collection)
-      File.join(collection_dir(collection), "_index.json")
+      File.join(collection_dir(collection), "#{INDEX_ID}.json")
     end
 
     private
@@ -253,7 +257,12 @@ module Andromeda
         when Time then { __type: :time, value: value.iso8601 }
         when Date then { __type: :date, value: value.iso8601 }
         when Array then value.map { |element| encode(element) }
-        when Hash then value.transform_values { |element| encode(element) }
+        when Hash
+          encoded = value.transform_values { |element| encode(element) }
+          # The author's own data may use the tag's key; wrapped, it comes
+          # back as the same Hash instead of being read as a Reference or an
+          # Image.
+          value.key?(:__type) || value.key?("__type") ? { __type: :hash, value: encoded } : encoded
         else value
         end
       end
@@ -278,6 +287,7 @@ module Andromeda
         when "datetime" then DateTime.iso8601(value[:value])
         when "time" then Time.iso8601(value[:value])
         when "date" then Date.iso8601(value[:value])
+        when "hash" then value[:value].transform_values { |element| decode(element) }
         else value
         end
       end

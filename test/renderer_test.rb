@@ -217,7 +217,54 @@ class RendererTest < Minitest::Test
     assert_includes out, "<code>&lt;b&gt;</code>"
   end
 
+  # --- normalize_uri ---------------------------------------------------------
+
+  # Its character class once read `#$&` as interpolation of the last match,
+  # so the result (and whether the regexp even compiled) depended on
+  # whatever matched before.
+  def test_normalize_uri_does_not_depend_on_the_previous_match
+    expected = Andromeda::Renderer.normalize_uri(%(a"b c))
+
+    "zz" =~ /z/
+    assert_equal expected, Andromeda::Renderer.normalize_uri(%(a"b c))
+    "[a-" =~ /\[a-/
+    assert_equal expected, Andromeda::Renderer.normalize_uri(%(a"b c))
+  end
+
+  def test_normalize_uri_encodes_a_quote_as_micromark_does
+    assert_equal "a%22b", Andromeda::Renderer.normalize_uri(%(a"b))
+    assert_equal "#dise%C3%B1o", Andromeda::Renderer.normalize_uri("#diseño")
+    assert_equal "a&b;c", Andromeda::Renderer.normalize_uri("a&b;c")
+  end
+
+  # --- boolean attribute values ---------------------------------------------
+
+  def test_an_expression_boolean_is_text_on_ordinary_attributes_and_bare_on_boolean_ones
+    out = html(%(<div data-x={true} data-y={false} aria-hidden={true} hidden={true}>t</div>\n), mdx: true)
+
+    assert_includes out, 'data-x="true"'
+    assert_includes out, 'data-y="false"'
+    assert_includes out, 'aria-hidden="true"'
+    assert_match(/ hidden[ >]/, out)
+    refute_match(/ hidden=/, out)
+  end
+
+  def test_a_false_boolean_attribute_is_omitted
+    out = html(%(<input disabled={false} checked={true} />\n), mdx: true)
+
+    refute_includes out, "disabled"
+    assert_match(/ checked[ \/>]/, out)
+  end
+
   # --- footnotes -----------------------------------------------------------
+  def test_a_footnote_label_with_a_quote_cannot_break_out_of_the_attribute
+    out = html(%(a[^q"x]\n\n[^q"x]: one\n))
+
+    refute_includes out, %(fn-q"x)
+    assert(out.include?("user-content-fn-q&quot;x") || out.include?("user-content-fn-q%22x"), out)
+    assert_includes out, "one"
+  end
+
 
   def test_single_footnote
     out = html("A note.[^1]\n\n[^1]: The body.\n")

@@ -18,7 +18,8 @@
 //! ```
 //!
 //! The body is meant for an `AsyncFunction("__import", ...)`, so top-level
-//! `await` keeps working. Statements are located with oxc's AST and replaced
+//! `await` keeps working, and starts with `"use strict"` because a module is
+//! strict and a Function body is not. Statements are located with oxc's AST and replaced
 //! by their spans, so string contents or comments that merely look like
 //! `import`/`export` are never touched.
 
@@ -148,7 +149,12 @@ fn rewrite_program(source: &str, program: &Program) -> Module {
         rewriter.statement(statement);
     }
 
-    let mut code = String::with_capacity(source.len() + 64);
+    let mut code = String::with_capacity(source.len() + 80);
+    // An ES module is always strict, but a Function constructor's body is
+    // sloppy unless it says otherwise: without this, assigning to an
+    // undeclared name would create a global instead of throwing, as it does
+    // in Astro. It must come first to count as a directive.
+    code.push_str("\"use strict\";\n");
     for statement in &rewriter.hoisted {
         code.push_str(statement);
         code.push('\n');
