@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "json"
 require "pathname"
 
 require_relative "components/errors"
@@ -49,6 +50,8 @@ module Andromeda
       @frontmatter = frontmatter || {}
       @view = view || default_view
       @imports = ImportScanner.scan(tree)
+      @default_imports = ImportScanner.default_imports(tree)
+      @json_imports = {}
     end
 
     # @param name [String] the JSX tag name, e.g. `"Callout"` or
@@ -102,7 +105,7 @@ module Andromeda
     # @return [Object] the evaluated value.
     # @raise [UnsupportedExpressionError]
     def evaluate_expression(source, line: nil, column: nil)
-      StaticExpression.evaluate(source, frontmatter: @frontmatter)
+      evaluate_static(source, line: line)
     rescue StaticExpression::UnsupportedExpressionError
       raise UnsupportedExpressionError.new(source, path: @path, line: line, column: column)
     end
@@ -193,6 +196,13 @@ module Andromeda
     #   case).
     def build_props(node)
       (node[:attributes] || []).each_with_object({}) do |attribute, props|
+        # Spread ({...p}): the spread value only exists in JS, so the props
+        # it carries cannot be known. An error rather than silently
+        # rendering the component without them.
+        if attribute[:type] == "mdxJsxExpressionAttribute"
+          position = node_position(node)
+          raise UnsupportedExpressionError.new(attribute[:value].to_s, path: @path, line: position[:line], column: position[:column])
+        end
         next unless attribute[:type] == "mdxJsxAttribute"
 
         key = self.class.underscore(attribute[:name]).to_sym
@@ -217,10 +227,54 @@ module Andromeda
       name = source.to_s.strip
       return imported_image(name, node) if image_import?(name)
 
-      StaticExpression.evaluate(source, frontmatter: @frontmatter)
+      evaluate_static(source, line: node_position(node)[:line])
     rescue StaticExpression::UnsupportedExpressionError
       position = node_position(node)
       raise UnsupportedExpressionError.new(source, path: @path, line: position[:line], column: position[:column])
+    end
+
+    JSON_IMPORT_PATH_RE = /\A([A-Za-z_$][\w$]*)((?:\.[A-Za-z_$][\w$]*)*)\z/.freeze
+
+    # `StaticExpression`, plus `{data}` / `{data.a.b}` where `data` was bound
+    # by a default import of a JSON file (`import data from './data.json'`),
+    # which Astro resolves to the parsed document.
+    def evaluate_static(source, line:)
+      match = JSON_IMPORT_PATH_RE.match(source.to_s.strip)
+      if match && json_import?(match[1])
+        return StaticExpression.dig_frontmatter(imported_json(match[1], line), match[2].split(".").drop(1))
+      end
+
+      StaticExpression.evaluate(source, frontmatter: @frontmatter)
+    end
+
+    def json_import?(name)
+      specifier = @default_imports[name]
+      !specifier.nil? && File.extname(specifier).casecmp?(".json")
+    end
+
+    # Loaded once per file and name. The same checks as an imported image,
+    # in the same order: containment before existence, so a crafted path
+    # never learns whether something outside the project exists.
+    #
+    # @return [Object] the parsed JSON document.
+    # @raise [InvalidDataImportError]
+    def imported_json(name, line)
+      @json_imports.fetch(name) do
+        specifier = @default_imports[name]
+        invalid = ->(reason) { InvalidDataImportError.new(name, specifier, reason, path: @path, line: line) }
+        raise invalid.call("must be a relative path (./ or ../)") unless specifier.start_with?("./", "../") && @path
+
+        source = File.expand_path(specifier, File.dirname(File.expand_path(@path)))
+        content_root = @content_root || File.dirname(source)
+        raise invalid.call("resolves outside the project") unless Andromeda::Assets.logical_path(source, content_root: content_root)
+        raise invalid.call("does not exist") unless File.file?(source)
+
+        @json_imports[name] = begin
+          JSON.parse(File.read(source))
+        rescue JSON::ParserError
+          raise invalid.call("is not valid JSON")
+        end
+      end
     end
 
     IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .gif .webp .avif .svg].freeze

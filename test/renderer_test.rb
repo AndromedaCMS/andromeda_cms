@@ -444,10 +444,48 @@ class RendererTest < Minitest::Test
     assert_includes out, "1 + 1"
   end
 
+  def test_null_false_and_undefined_expressions_render_nothing
+    out = html("[{null}][{false}][{undefined}][{0}][{true}]", mdx: true)
+
+    assert_equal "<p>[][][][0][true]</p>", out.strip
+  end
+
+  def test_array_expression_renders_its_elements_without_separators
+    out = html('{["a", null, false, "b", 1]}', mdx: true)
+
+    assert_equal "ab1", out.strip
+  end
+
   def test_esm_import_is_not_rendered
     out = html("import Foo from \"./foo.astro\"\n\nbody", mdx: true)
 
     refute_includes out, "import Foo"
     assert_includes out, "body"
+  end
+
+  # --- MDX: expressions inside <script>/<style> ---------------------------
+
+  def test_string_expression_inside_script_is_not_escaped
+    out = html(%q(<script>{"const a = 1; if (a < 2) console.log('ok')"}</script>), mdx: true)
+
+    assert_equal "<script>const a = 1; if (a < 2) console.log('ok')</script>", out.strip
+  end
+
+  def test_string_expression_inside_style_is_not_escaped
+    out = html(%q(<style>{"a > b { content: '&'; }"}</style>), mdx: true)
+
+    assert_equal "<style>a > b { content: '&'; }</style>", out.strip
+  end
+
+  def test_string_expression_outside_script_is_still_escaped
+    out = html(%q(<div>{"a < b & 'c'"}</div>), mdx: true)
+
+    assert_equal "<div>a &lt; b &amp; &#39;c&#39;</div>", out.strip
+  end
+
+  def test_template_literal_without_substitution_renders_as_string
+    out = html("<script>{`const a = {x:1}`}</script>", mdx: true)
+
+    assert_equal "<script>const a = {x:1}</script>", out.strip
   end
 end

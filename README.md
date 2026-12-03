@@ -293,8 +293,10 @@ served by the asset pipeline rather than Astro's image service.
 
 Not supported: Astro's pages and routing, islands and `client:*` directives,
 remark/rehype plugins, and arbitrary JavaScript in MDX expressions (literals,
-`{frontmatter.x}` and comments are evaluated; anything else is an error rather
-than a silent drop).
+including template literals without `${}`, `{frontmatter.x}` and comments are
+evaluated; anything else is an error rather than a silent drop). Inside
+`<script>` and `<style>`, an expression's string value is output unescaped, as
+Astro does.
 
 ## Development
 

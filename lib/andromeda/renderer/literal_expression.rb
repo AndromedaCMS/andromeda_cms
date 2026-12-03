@@ -61,13 +61,21 @@ module Andromeda
           when "{" then parse_object
           when "[" then parse_array
           when '"', "'" then parse_string
+          when "`" then parse_template_literal
           else
-            parse_keyword || parse_number || (raise Error, "unexpected #{@s[@i].inspect} at #{@i}")
+            matched, value = parse_keyword
+            return value if matched
+
+            parse_number || (raise Error, "unexpected #{@s[@i].inspect} at #{@i}")
           end
         end
 
+        KEYWORDS = { "true" => true, "false" => false, "null" => nil, "undefined" => nil }.freeze
+
+        # @return [Array(Boolean, Object)] whether a keyword was read, and its
+        #   value -- a pair, because `false`/`nil` are themselves values.
         def parse_keyword
-          %w[true false null undefined].each do |word|
+          KEYWORDS.each do |word, value|
             next unless @s[@i, word.length] == word
             # Guard against matching a prefix of a longer identifier, e.g.
             # `truest` should not parse as `true` followed by garbage.
@@ -75,9 +83,9 @@ module Andromeda
             next if after && after.match?(IDENTIFIER_CHAR)
 
             @i += word.length
-            return { "true" => true, "false" => false, "null" => nil, "undefined" => nil }[word]
+            return [true, value]
           end
-          nil
+          [false, nil]
         end
 
         def parse_number
@@ -106,6 +114,34 @@ module Andromeda
 
               buf << unescape(@s[@i])
               @i += 1
+            else
+              buf << char
+              @i += 1
+            end
+          end
+        end
+
+        # A template literal with no `${...}` substitution is just a string
+        # (newlines included). One with a substitution needs a JS evaluator,
+        # so it is rejected like any other non-literal.
+        def parse_template_literal
+          @i += 1 # consume '`'
+          buf = +""
+          while true
+            raise Error, "unterminated template literal" if eof?
+
+            char = @s[@i]
+            if char == "`"
+              @i += 1
+              return buf
+            elsif char == "\\"
+              @i += 1
+              raise Error, "unterminated template literal" if eof?
+
+              buf << unescape(@s[@i])
+              @i += 1
+            elsif char == "$" && @s[@i + 1] == "{"
+              raise Error, "template substitution at #{@i}"
             else
               buf << char
               @i += 1
