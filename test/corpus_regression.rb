@@ -20,16 +20,16 @@ abort "no corpus at #{CORPUS_DIR} -- run test/fetch_corpus.sh first" unless Dir.
 files = Dir["#{CORPUS_DIR}/**/*.{md,mdx}"].sort
 abort "no content found under #{CORPUS_DIR}" if files.empty?
 
-# Files that fail for a known reason, by name, with the error they fail with.
-# Each is counted when it fails as expected, and is itself a failure when it
-# renders, so the list cannot go stale.
-EXPECTED_FAILURES = {
-  # Starlight's aside directive `:::tip{icon="heart"}` needs its remark
-  # plugin, which Andromeda does not have. Without it MDX reads
-  # `{icon="heart"}` as an expression assigning an undeclared name, which
-  # throws in strict mode, as it does in Astro without the plugin.
-  "withastro_starlight__docs_src_content_docs_de_guides_authoring-content.mdx" => /ReferenceError: icon is not defined/
-}.freeze
+# Starlight's directives (`:::tip{icon="heart"}`) need its remark plugin,
+# which Andromeda does not have. Without it MDX reads `{icon="heart"}` as an
+# expression assigning an undeclared name, which throws in strict mode, as it
+# does in Astro without the plugin. The corpus is fetched from upstream's
+# main branch, so which pages do this changes; the failure is recognized by
+# its cause rather than by file name.
+def directive_attribute_failure?(message, source)
+  name = message[/ReferenceError: ([A-Za-z_$][\w$]*) is not defined/, 1]
+  !name.nil? && source.match?(/^\s*:{2,}[\w-]+(?:\[[^\]\n]*\])?\{[^}\n]*\b#{Regexp.escape(name)}=/)
+end
 
 # Components are not the subject here; every tag resolves to the same stand-in
 # so a missing partial cannot mask a parser regression.
@@ -74,14 +74,11 @@ if script_runtime
       source: body, path: path, frontmatter: data, content_root: File.dirname(path),
       image_resolver: ->(url, _node) { url }, components: ->(_imports) { script_components.new }
     ).render(script_runtime)
-    expected = EXPECTED_FAILURES[File.basename(path)]
-    failures << "#{path} (#{script_runtime.name}): expected to fail with #{expected.source}, but rendered" if expected
   rescue StandardError => e
     next skipped += 1 if e.is_a?(Andromeda::JavaScriptError) && e.message.include?("cannot import")
 
     message = e.message.lines.first.to_s.strip
-    expected = EXPECTED_FAILURES[File.basename(path)]
-    next expected_failures += 1 if expected && message.match?(expected)
+    next expected_failures += 1 if directive_attribute_failure?(message, File.read(path))
 
     failures << "#{path} (#{script_runtime.name}): #{e.class}: #{message}"
   end
