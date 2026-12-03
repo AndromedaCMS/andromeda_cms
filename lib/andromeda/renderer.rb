@@ -80,6 +80,33 @@ module Andromeda
       alias_method :escape_attr, :escape_html
     end
 
+    # Characters a Markdown link's URL keeps as written; everything else is
+    # percent-encoded as UTF-8, except an existing `%XX` escape. This is
+    # micromark's `normalizeUri`, which Astro applies to link URLs, so
+    # `[x](#diseño)` links to `#dise%C3%B1o`, the form browsers send.
+    URI_SAFE = /[!#$&-;=?-Z_a-z~]/
+
+    # @param url [String]
+    # @return [String] `url` normalized as Astro writes a link's href.
+    def self.normalize_uri(url)
+      url = url.to_s
+      return url if url.match?(/\A[!#$&-;=?-Z_a-z~]*\z/) && !url.include?("%")
+
+      out = +""
+      index = 0
+      while index < url.length
+        char = url[index]
+        if char == "%" && url[index + 1, 2]&.match?(/\A[0-9A-Za-z]{2}\z/)
+          out << url[index, 3]
+          index += 3
+          next
+        end
+        out << (char.match?(URI_SAFE) ? char : char.b.each_byte.map { |byte| format("%%%02X", byte) }.join)
+        index += 1
+      end
+      out
+    end
+
     private
 
     def collect_definitions_and_footnotes(node)
@@ -151,14 +178,14 @@ module Andromeda
       "<h#{depth} id=\"#{Renderer.escape_attr(slug)}\">#{render_children(node)}</h#{depth}>\n"
     end
 
-    # Only `text` nodes and MDX expressions (by their evaluated value, as
-    # Astro slugs the rendered text) contribute characters; other leaf nodes
-    # (`html`, `break`, `inlineCode`, ...) contribute nothing even though
-    # they carry a `:value`, and other parent nodes (`emphasis`, `strong`,
-    # ...) contribute their descendant text nodes by recursing into
-    # `:children`.
+    # The heading's text as Astro slugs it (the rendered element's text
+    # content): `text` and `inlineCode` nodes contribute their value, MDX
+    # expressions their evaluated value; other leaf nodes (`html`, `break`,
+    # ...) contribute nothing even though they carry a `:value`, and other
+    # parent nodes (`emphasis`, `strong`, ...) contribute their descendant
+    # text by recursing into `:children`.
     def heading_text(node)
-      return node[:value].to_s if node[:type] == "text"
+      return node[:value].to_s if %w[text inlineCode].include?(node[:type])
 
       if EXPRESSION_TYPES.include?(node[:type])
         value = expression_value(node)
@@ -171,8 +198,22 @@ module Andromeda
     def render_list(node)
       tag = node[:ordered] ? "ol" : "ul"
       start_attr = node[:ordered] && node[:start] && node[:start] != 1 ? %( start="#{node[:start]}") : ""
-      items = (node[:children] || []).map { |item| render_list_item(item, spread: node[:spread]) }.join
+      loose = list_loose?(node)
+      items = (node[:children] || []).map { |item| render_list_item(item, spread: loose) }.join
       "<#{tag}#{start_attr}>\n#{items}</#{tag}>\n"
+    end
+
+    # A list is loose (every item's paragraphs keep their `<p>`) when it is
+    # spread itself or any one of its items is: one item with a blank line
+    # inside loosens them all. This is mdast-util-to-hast's `listLoose`,
+    # which Astro uses; an item without a `spread` flag counts as spread
+    # when it has more than one child.
+    def list_loose?(node)
+      return true if node[:spread]
+
+      (node[:children] || []).any? do |item|
+        item[:spread].nil? ? (item[:children] || []).size > 1 : item[:spread]
+      end
     end
 
     def render_list_item(node, spread:)
@@ -200,7 +241,7 @@ module Andromeda
     end
 
     def render_link(node)
-      url = @link_resolver.call(node[:url].to_s, node)
+      url = Renderer.normalize_uri(@link_resolver.call(node[:url].to_s, node))
       title_attr = node[:title] ? %( title="#{Renderer.escape_attr(node[:title])}") : ""
       %(<a href="#{Renderer.escape_attr(url)}"#{title_attr}>#{render_children(node)}</a>)
     end
@@ -215,7 +256,7 @@ module Andromeda
       definition = @definitions[node[:identifier].to_s.downcase]
       return render_children(node) unless definition
 
-      url = @link_resolver.call(definition[:url].to_s, node)
+      url = Renderer.normalize_uri(@link_resolver.call(definition[:url].to_s, node))
       title_attr = definition[:title] ? %( title="#{Renderer.escape_attr(definition[:title])}") : ""
       %(<a href="#{Renderer.escape_attr(url)}"#{title_attr}>#{render_children(node)}</a>)
     end
@@ -324,8 +365,16 @@ module Andromeda
 
     def render_html_element(node, name)
       attrs = jsx_attributes(node, evaluate: true).map { |key, value| html_attribute(key, value) }.join
-      "<#{name}#{attrs}>#{render_html_element_children(node, name)}</#{name}>"
+      children = render_html_element_children(node, name)
+      # Astro writes a childless void element self-closed (`<br/>`); an end
+      # tag would be a second, stray element to the browser.
+      return "<#{name}#{attrs}/>" if children.empty? && VOID_ELEMENTS.include?(name.downcase)
+
+      "<#{name}#{attrs}>#{children}</#{name}>"
     end
+
+    # Astro's list of elements without an end tag.
+    VOID_ELEMENTS = %w[area base br col command embed hr img input keygen link meta param source track wbr].freeze
 
     # Elements whose content is raw text (JS/CSS), not HTML.
     RAW_TEXT_ELEMENTS = %w[script style].freeze

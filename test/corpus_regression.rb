@@ -43,6 +43,36 @@ end
 elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
 puts format("corpus: %d files in %.1fs (%.2f ms/file)", files.size, elapsed, elapsed * 1000 / files.size)
 
+# MDX also runs as JavaScript when a runtime is installed (mini_racer, or
+# Node). The corpus holds each file without the project around it, so an
+# import of a file it does not have is expected and skipped; anything else
+# that fails to compile or run is a regression.
+script_runtime = Andromeda::Script.runtime
+if script_runtime
+  script_components = Class.new do
+    def render_call(name, _props, content, _slots) = "<div data-component=\"#{name}\">#{content}</div>"
+  end
+  Andromeda.config.project_root = CORPUS_DIR
+  mdx_files = files.select { |path| path.end_with?(".mdx") }
+  skipped = 0
+  started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  mdx_files.each do |path|
+    data, body = Andromeda::Frontmatter.parse(File.read(path), path: path)
+    Andromeda::Script::Document.new(
+      source: body, path: path, frontmatter: data, content_root: File.dirname(path),
+      image_resolver: ->(url, _node) { url }, components: ->(_imports) { script_components.new }
+    ).render(script_runtime)
+  rescue StandardError => e
+    next skipped += 1 if e.is_a?(Andromeda::JavaScriptError) && e.message.include?("cannot import")
+
+    failures << "#{path} (#{script_runtime.name}): #{e.class}: #{e.message.lines.first.to_s.strip}"
+  end
+  elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+  puts format("corpus: %d MDX files run on %s in %.1fs (%.2f ms/file), %d skipped for a missing import",
+              mdx_files.size, script_runtime.name, elapsed, elapsed * 1000 / mdx_files.size, skipped)
+  Andromeda::Script.reset!
+end
+
 if failures.empty?
   puts "corpus: no failures"
 else

@@ -43,14 +43,18 @@ module Andromeda
     #   decides where an imported image is published (see
     #   `Andromeda::Assets.publish`). Defaults to the content file's own
     #   directory.
-    def initialize(tree:, path: nil, view: nil, frontmatter: {}, content_root: nil)
+    # @param imports [Hash{String => String}, nil] `{local name => specifier}`
+    #   in place of scanning `tree`, for the JavaScript path
+    #   (Andromeda::Script::Document), which has the compiler's bindings and
+    #   no mdast.
+    def initialize(tree: nil, path: nil, view: nil, frontmatter: {}, content_root: nil, imports: nil)
       @tree = tree
       @path = path
       @content_root = content_root
       @frontmatter = frontmatter || {}
       @view = view || default_view
-      @imports = ImportScanner.scan(tree)
-      @default_imports = ImportScanner.default_imports(tree)
+      @imports = imports || ImportScanner.scan(tree)
+      @default_imports = tree ? ImportScanner.default_imports(tree) : {}
       @json_imports = {}
     end
 
@@ -90,6 +94,28 @@ module Andromeda
       locals = build_props(node).merge(build_slots_and_content(node, children_html))
 
       render_partial(partial, locals, name: name, node: node)
+    end
+
+    # The JavaScript path's counterpart to `#render`: the props were already
+    # evaluated by running the MDX, and the children and named slots
+    # rendered, so this only resolves the partial and renders it with the
+    # same locals `#render` builds (props camelCase -> snake_case, `content`,
+    # one local per slot).
+    #
+    # @param name [String] the component's name: its tag, or for an import,
+    #   the name it was imported under.
+    # @param props [Hash{String => Object}]
+    # @param content_html [String] the default slot, rendered.
+    # @param slots_html [Hash{String => String}] named slots, rendered.
+    # @return [String] the rendered partial's HTML.
+    def render_call(name, props, content_html, slots_html)
+      raise NoRendererAvailableError, @path unless @view
+
+      partial = resolve_partial(name, {})
+      locals = props.to_h { |key, value| [self.class.underscore(key).to_sym, value] }
+      slots_html.each { |slot, html| locals[self.class.underscore(slot).to_sym] = html_safe(html) }
+      locals[:content] = html_safe(content_html)
+      render_partial(partial, locals, name: name, node: {})
     end
 
     # The renderer's `render_expression` calls this for every

@@ -32,9 +32,12 @@ module Andromeda
     require_relative "andromeda_cms/andromeda_cms"
   end
 
-  # Ruby wrapper around the native module the require above just defined;
-  # must load after it since it reopens Andromeda::Parser.
+  # Ruby wrappers around the native modules the require above just defined;
+  # they must load after it since they reopen Andromeda::Parser and
+  # Andromeda::Compiler.
   require_relative "andromeda/parser"
+  require_relative "andromeda/compiler"
+  require_relative "andromeda/script"
 end
 
 # Loaded last so the Railtie can reference everything above it. The guard is

@@ -529,4 +529,27 @@ class ComponentsTest < Minitest::Test
   ensure
     FileUtils.rm_f(outside)
   end
+
+  # --- render_call (the JavaScript path) -------------------------------------
+
+  def test_render_call_renders_the_partial_with_props_content_and_slots
+    components = Andromeda::Components.new(imports: {}, path: "app/content/blog/test.mdx")
+    out = components.render_call("Panel", { "dataTitle" => "x" }, "<p>body</p>", { "header" => "<b>H</b>" })
+
+    assert_equal '<div class="panel"><header><b>H</b></header><div class="body"><p>body</p></div><footer></footer></div>', out.strip
+  end
+
+  def test_render_call_resolves_an_import_by_its_local_name
+    components = Andromeda::Components.new(imports: { "Box" => "content_components/card" }, path: "app/content/blog/test.mdx")
+
+    assert_equal '<div class="card">inside</div>', components.render_call("Box", {}, "inside", {}).strip
+  end
+
+  def test_render_call_passes_camel_case_props_as_snake_case_locals
+    components = Andromeda::Components.new(imports: {}, path: "app/content/blog/test.mdx")
+    out = components.render_call("Callout", { "type" => "tip", "title" => "T" }, "c", {})
+
+    assert_includes out, "callout--tip"
+    assert_includes out, '<p class="callout__title">T</p>'
+  end
 end

@@ -170,4 +170,20 @@ module Andromeda
       )
     end
   end
+
+  # Raised when a setting cannot be honored, such as a `config.js_runtime`
+  # naming a runtime that is not installed.
+  class ConfigurationError < Error; end
+
+  # Raised when the JavaScript in an MDX file fails: an exception thrown
+  # while it runs, a timeout, an import that cannot be resolved, or a
+  # runtime that stopped.
+  class JavaScriptError < Error
+    attr_reader :path
+
+    def initialize(message, path: nil)
+      @path = path
+      super(path ? "#{path}: #{message}" : message)
+    end
+  end
 end
