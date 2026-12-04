@@ -119,7 +119,8 @@ module Andromeda
         # edit would -- `digest` is a cache key for the
         # content, and the frontmatter is as much "the content" as the
         # body is.
-        digest: Digest::SHA256.hexdigest(source)
+        digest: Digest::SHA256.hexdigest(source),
+        raw_frontmatter: frontmatter
       )
       [entry, nil]
     rescue Andromeda::SyntaxError => e

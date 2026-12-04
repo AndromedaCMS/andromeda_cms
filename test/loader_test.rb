@@ -60,6 +60,13 @@ class LoaderTest < Minitest::Test
     assert(entries.any? { |e| e.id == "nested/deep-post" })
   end
 
+  def test_entry_keeps_the_frontmatter_as_written
+    hello = build("blog").load.find { |e| e.id == "hello-world" }
+
+    assert_equal "Hello World", hello.raw_frontmatter["title"]
+    refute hello.raw_frontmatter.key?("draft") # the schema's default is not in it
+  end
+
   def test_body_has_frontmatter_stripped
     entries = build("blog").load
     hello = entries.find { |e| e.id == "hello-world" }

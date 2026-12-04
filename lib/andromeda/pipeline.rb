@@ -59,7 +59,9 @@ module Andromeda
     #   that want every problem across a whole collection reported together
     #   should go through `#build_collection` instead of calling this
     #   directly in a loop.
-    def convert(entry)
+    # @param index [Boolean] whether to fold the entry into `_index.json`;
+    #   `#build_collection` writes the whole index once at the end instead.
+    def convert(entry, index: true)
       result = Andromeda::BuildContext.converting("#{entry.collection}/#{entry.id}") { render(entry) }
 
       payload = {
@@ -76,7 +78,7 @@ module Andromeda
         render_key: render_key,
         file_path: entry.file_path
       }
-      @store.write_entry(entry.collection, entry.id, payload)
+      @store.write_entry(entry.collection, entry.id, payload, index: index)
       payload
     end
 
@@ -115,7 +117,7 @@ module Andromeda
       convert(entry)
     end
 
-    # The list-view read path behind a future `Content::Post.index` helper:
+    # The list-view read path behind `Content::Post.index`:
     # in production, just reads `_index.json` (never touches source files);
     # in development, does a full staleness-aware pass over the collection
     # first (via `#refresh_collection`) so the index reflects edits/deletes
@@ -242,7 +244,7 @@ module Andromeda
       errors = []
       payloads = entries.filter_map do |entry|
         begin
-          convert(entry)
+          convert(entry, index: false)
         rescue Andromeda::Error => e
           errors << "[#{entry_class.collection_name}] #{entry.file_path}: #{e.message}"
           nil
@@ -290,9 +292,11 @@ module Andromeda
     end
 
     # MDX's `frontmatter` is the frontmatter as written, as in Astro, not the
-    # schema's coerced `data`; the source is read again for it. An entry
-    # without a readable source (built in memory) falls back to `data`.
+    # schema's coerced `data`. The Loader keeps it on the entry; otherwise the
+    # source is read again for it. An entry without a readable source (built
+    # in memory) falls back to `data`.
     def raw_frontmatter(entry)
+      return entry.raw_frontmatter if entry.raw_frontmatter
       return entry.data unless entry.file_path && File.file?(entry.file_path)
 
       Andromeda::Frontmatter.parse(File.read(entry.file_path), path: entry.file_path).first
@@ -304,11 +308,16 @@ module Andromeda
     # the MDX file itself changed. Partials outside `components_path` (an
     # import pointing elsewhere under app/views) are not tracked; scanning
     # every view on every development request would cost more than it saves.
+    #
+    # Computed once per build: partials do not change while it runs, and
+    # globbing them for every entry adds up on a large collection.
     def render_key
-      partials = Dir.glob(File.join(Andromeda.config.project_root, Andromeda.config.components_path, "**", "*")).sort.filter_map do |file|
-        next unless File.file?(file)
+      Andromeda::BuildContext.per_build(:render_key) { compute_render_key }
+    end
 
-        [file, File.mtime(file).to_r, File.size(file)].join(":")
+    def compute_render_key
+      partials = Dir.glob(File.join(Andromeda.config.project_root, Andromeda.config.components_path, "**", "*")).sort.filter_map do |file|
+        Andromeda::FileStamp.of(file) if File.file?(file)
       end
       # Whether MDX ran as JavaScript changes the HTML too.
       Digest::SHA256.hexdigest(
@@ -320,12 +329,6 @@ module Andromeda
       @mode == :production
     end
 
-    # Only constructed for `.mdx` sources: a plain Markdown parse (`mdx:
-    # false`) never produces an `mdxJsxFlowElement`/`mdxJsxTextElement` node
-    # for the Renderer to call this on, so there is nothing to inject for
-    # `.md` entries. Resolved lazily (by constant name, not a `require`) so
-    # this file loads and works whether or not
-    # `Andromeda::Components` has landed yet.
     # `image` attributes are published alongside the ones written in the body,
     # so a hero image declared only in frontmatter is served the same way and
     # a view never has to publish anything while handling a request.
@@ -387,9 +390,12 @@ module Andromeda
       end
     end
 
+    # Only constructed for `.mdx` sources: a plain Markdown parse (`mdx:
+    # false`) never produces an `mdxJsxFlowElement`/`mdxJsxTextElement` node
+    # for the Renderer to call this on, so there is nothing to inject for
+    # `.md` entries.
     def components_for(entry, tree)
       return nil unless Andromeda::Parser.mdx?(entry.file_path)
-      return nil unless defined?(Andromeda::Components)
 
       Andromeda::Components.new(
         tree: tree, path: entry.file_path, view: nil, frontmatter: entry.data,

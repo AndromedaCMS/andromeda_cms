@@ -20,8 +20,8 @@ module Andromeda
   class Renderer
     # `render` returns one of these: `html` is the full rendered document,
     # `headings` is `[{depth:, slug:, text:}, ...]` in document order --
-    # the same shape Astro's `render()` result carries, for a
-    # future `toc` helper to walk without re-parsing the tree.
+    # the same shape Astro's `render()` result carries, which
+    # `andromeda_toc` walks without re-parsing the tree.
     Result = Struct.new(:html, :headings, keyword_init: true)
 
     # @param components [#render, nil] receives `(tag_name, attributes,

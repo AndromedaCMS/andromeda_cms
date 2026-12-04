@@ -19,7 +19,6 @@ module Andromeda
         DEFAULT_IMPORT_RE = /^import\s+([A-Za-z_$][\w$]*)\s+from\s+(['"])(.*?)\2\s*;?[ \t]*$/
         NAMED_IMPORT_RE = /^import\s*\{([^}]*)\}\s*from\s+(['"])(.*?)\2\s*;?[ \t]*$/
         NAMED_BINDING_RE = /\A([A-Za-z_$][\w$]*)(?:\s+as\s+([A-Za-z_$][\w$]*))?\z/
-        IMAGE_EXTENSIONS = %w[.png .jpg .jpeg .gif .svg .webp .avif].freeze
 
         module_function
 
@@ -74,7 +73,7 @@ module Andromeda
         end
 
         def image_path?(path)
-          IMAGE_EXTENSIONS.include?(File.extname(path).downcase)
+          Andromeda::Assets.image?(path)
         end
 
         # @return [String] `content_components/<underscored name>`, matching
@@ -82,8 +81,7 @@ module Andromeda
         #   tags with, minus the `app/views/` prefix a partial
         #   path never includes.
         def partial_path(name)
-          base = Andromeda.config.components_path.sub(%r{\Aapp/views/}, "")
-          "#{base}/#{Andromeda::Components.underscore(name)}"
+          "#{Andromeda::Components.partial_prefix}/#{Andromeda::Components.underscore(name)}"
         end
       end
     end

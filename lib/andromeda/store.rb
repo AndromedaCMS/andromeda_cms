@@ -77,10 +77,14 @@ module Andromeda
     # scanning (let alone rewriting) the whole collection would be wasteful.
     #
     # @param payload [Hash] Symbol-keyed, as built by Pipeline#convert.
+    # @param index [Boolean] false when the caller rewrites the whole index
+    #   afterwards (`replace_collection!`): merging each entry into it reads
+    #   and rewrites the index once per entry, which grows with the square of
+    #   the collection's size.
     # @return [Hash] `payload`, unchanged, for chaining.
-    def write_entry(collection, id, payload)
+    def write_entry(collection, id, payload, index: true)
       atomic_write(entry_path(collection, id), dump_json(encode_entry(payload)))
-      merge_index_entry(collection, payload)
+      merge_index_entry(collection, payload) if index
       payload
     end
 

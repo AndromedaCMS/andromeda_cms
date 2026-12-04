@@ -62,7 +62,7 @@ jobs:
           # One binary per Ruby minor inside each platform gem; a minor left
           # out here silently falls back to compiling from source.
           ruby-versions: "3.2,3.3,3.4,4.0"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: gem-${{ matrix.platform }}
           path: ${{ steps.cross-gem.outputs.gem-path }}
@@ -78,7 +78,7 @@ jobs:
           bundler-cache: true
           cargo-cache: true
       - run: bundle exec rake build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: gem-ruby
           path: pkg/*.gem
@@ -96,7 +96,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           pattern: gem-*
           path: pkg
@@ -104,7 +104,7 @@ jobs:
       - uses: ruby/setup-ruby@v1
         with:
           ruby-version: "3.4"
-      - uses: rubygems/configure-rubygems-credentials@v1.0.0
+      - uses: rubygems/configure-rubygems-credentials@v2.2.0
       # Platform gems first: `gem install` picks the newest version, so the
       # source gem going out alone for a moment would send users to a Rust
       # build they do not need.

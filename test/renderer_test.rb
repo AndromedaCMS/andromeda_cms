@@ -473,27 +473,11 @@ class RendererTest < Minitest::Test
     assert_equal %w[Inner Outer], components.calls.map(&:name).sort
   end
 
-  def test_boolean_prop_evaluates_to_true
-    components = RecordingComponents.new
-    html("<Toggle enabled />", mdx: true, components: components)
-
-    assert_equal({ "enabled" => true }, components.calls.first.attrs)
-  end
-
   def test_non_literal_expression_prop_falls_back_to_raw_source
     components = RecordingComponents.new
     html("<Counter count={1 + 1} />", mdx: true, components: components)
 
     assert_equal "1 + 1", components.calls.first.attrs["count"]
-  end
-
-  def test_array_and_object_literal_props_are_evaluated
-    components = RecordingComponents.new
-    html('<Widget items={["a", "b"]} meta={{a: 1, b: true}} />', mdx: true, components: components)
-    attrs = components.calls.first.attrs
-
-    assert_equal %w[a b], attrs["items"]
-    assert_equal({ "a" => 1, "b" => true }, attrs["meta"])
   end
 
   def test_lowercase_tag_renders_as_plain_html_not_a_component

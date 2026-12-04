@@ -83,12 +83,10 @@ module Andromeda
       Set.new
     end
 
+    # The same conversion component props get, so a key andromeda:fix
+    # renames reads the same as the prop an Astro component would receive.
     def snake_case(key)
-      key
-        .gsub("-", "_")
-        .gsub(/([A-Z]+)([A-Z][a-z])/, '\1_\2')
-        .gsub(/([a-z\d])([A-Z])/, '\1_\2')
-        .downcase
+      Andromeda::Components.underscore(key)
     end
 
     def content_files(entry_classes)

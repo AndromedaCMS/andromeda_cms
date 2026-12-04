@@ -226,14 +226,11 @@ module Andromeda
         @entries
       end
 
-      # Paths, mtimes and sizes of the collection's source files: an added or
-      # removed file changes the path list, an edit changes mtime/size. Same
-      # scheme as Andromeda::Pipeline#render_key uses for component partials.
+      # The collection's source files, stamped (Andromeda::FileStamp) the
+      # same way Andromeda::Pipeline#render_key stamps component partials.
       def source_signature
         root = File.expand_path(base_dir)
-        files = Andromeda::Loader.glob(root, pattern).map do |file|
-          [file.delete_prefix("#{root}#{File::SEPARATOR}"), File.mtime(file).to_r, File.size(file)].join(":")
-        end
+        files = Andromeda::Loader.glob(root, pattern).map { |file| Andromeda::FileStamp.of(file, root: root) }
         Digest::SHA256.hexdigest(files.join("\n"))
       end
 
@@ -287,14 +284,19 @@ module Andromeda
     attr_reader :file_path
     # @return [String] SHA-256 of the whole source file, for cache keys.
     attr_reader :digest
+    # @return [Hash, nil] the frontmatter as written, before the schema
+    #   coerced it, when the Loader built this entry. MDX sees it as
+    #   `frontmatter`.
+    attr_reader :raw_frontmatter
 
-    def initialize(id:, collection:, data:, body:, file_path:, digest:)
+    def initialize(id:, collection:, data:, body:, file_path:, digest:, raw_frontmatter: nil)
       @id = id
       @collection = collection
       @data = data
       @body = body
       @file_path = file_path
       @digest = digest
+      @raw_frontmatter = raw_frontmatter
     end
 
     # The rendered HTML for `body` (MDX components expanded),

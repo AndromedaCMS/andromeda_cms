@@ -48,6 +48,16 @@ module Andromeda
       cache[entry_class] ||= yield
     end
 
+    # @param key [Symbol]
+    # @return [Object] the block's result, computed once per build and once
+    #   per call outside one.
+    def per_build(key)
+      cache = Thread.current[BUILD_KEY]
+      return yield if cache.nil?
+
+      cache.fetch([:per_build, key]) { cache[[:per_build, key]] = yield }
+    end
+
     # Marks the block as rendering an entry's body into stored HTML. Anything
     # that would bake a final asset URL into it must emit a marker instead:
     # the digest is only known once `assets:precompile` runs, after the build.
