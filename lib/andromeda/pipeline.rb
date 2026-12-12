@@ -91,7 +91,8 @@ module Andromeda
     #   silently converting in a request. Production never runs the
     #   conversion process at all.
     # - development: converts on demand when the stored digest does not
-    #   match the source file's current digest (or nothing is stored yet),
+    #   match the source file's current digest, the render key, or the
+    #   source file's path (or nothing is stored yet),
     #   otherwise just reads what is already there. No mtime polling/watcher
     #   process -- staleness is only ever checked when something asks
     #   to read.
@@ -112,7 +113,11 @@ module Andromeda
         raise Andromeda::BuildMissing.new(collection: entry.collection, id: entry.id, file_path: entry.file_path)
       end
 
-      return stored if stored && stored[:digest] == entry.digest && stored[:render_key] == render_key
+      # The path counts too: a file renamed (`n.md` -> `n.mdx`) or moved keeps
+      # its contents and id, but the kind of source and the directory its
+      # relative images resolve against are not the ones converted.
+      return stored if stored && stored[:digest] == entry.digest && stored[:render_key] == render_key &&
+                       stored[:file_path] == entry.file_path
 
       convert(entry)
     end

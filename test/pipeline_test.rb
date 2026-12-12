@@ -222,6 +222,68 @@ class PipelineTest < Minitest::Test
     end
   end
 
+  # One class for both loads of a test: the collection name has to stay the
+  # same for the second fetch to find what the first one stored.
+  def mixed_entry_class(dir)
+    Class.new(Andromeda::Entry) do
+      collection :"pipeline_rename_#{object_id}", base: dir
+      attribute :title, :string, required: true
+      attribute :pub_date, :date, required: true
+    end
+  end
+
+  def load_first_entry(klass)
+    Andromeda::Loader.new(entry_class: klass, base: klass.base_dir, pattern: klass.pattern, schema: klass.schema).load.first
+  end
+
+  def test_fetch_reconverts_a_file_renamed_from_md_to_mdx_with_the_same_contents_and_id
+    runtime = %i[mini_racer node].find { |name| Andromeda::Script::RUNTIMES.fetch(name).available? }
+    skip "no JavaScript runtime is installed" unless runtime
+
+    Dir.mktmpdir do |source_dir|
+      source = "---\ntitle: Renamed\npub_date: 2022-01-01\nslug: n\n---\nvalue {frontmatter.title}\n"
+      write(source_dir, "n.md", source)
+      klass = mixed_entry_class(source_dir)
+      before = load_first_entry(klass)
+      with_js_runtime(runtime) { assert_includes pipeline.fetch(before)[:html], "{frontmatter.title}" }
+
+      File.delete(File.join(source_dir, "n.md"))
+      write(source_dir, "n.mdx", source)
+      after = load_first_entry(klass)
+      assert_equal [before.collection, before.id], [after.collection, after.id]
+      assert_equal before.digest, after.digest
+
+      with_js_runtime(runtime) { assert_includes pipeline.fetch(after)[:html], "value Renamed" }
+    end
+  end
+
+  def test_fetch_resolves_relative_images_against_the_directory_a_file_was_moved_to
+    with_project_root do |root|
+      content = File.join(root, "app/content")
+      %w[a b].each do |name|
+        FileUtils.mkdir_p(File.join(content, name))
+        File.binwrite(File.join(content, name, "pic.png"), "png-#{name}")
+      end
+      source = "---\ntitle: Moved\npub_date: 2022-01-01\nslug: moved\n---\n![pic](./pic.png)\n"
+      write(File.join(content, "a"), "post.md", source)
+      klass = mixed_entry_class(content)
+      before = load_first_entry(klass)
+      pipeline.fetch(before)
+
+      File.delete(File.join(content, "a/post.md"))
+      write(File.join(content, "b"), "post.md", source)
+      after = load_first_entry(klass)
+      assert_equal [before.collection, before.id], [after.collection, after.id]
+      assert_equal before.digest, after.digest
+
+      result = pipeline.fetch(after)
+
+      assert_equal File.join(content, "b/post.md"), result[:file_path]
+      assert_equal File.join(content, "b/post.md"), @store.read_entry(after.collection, after.id)[:file_path]
+      refute_equal pipeline.convert(before)[:html], result[:html]
+    end
+  end
+
   def test_fetch_ignores_an_unrelated_stored_digest_for_a_different_entry
     # Converting one entry must not make another entry (never converted, so
     # its digest is not yet stored at all) look "stale" -- each id's
@@ -257,6 +319,21 @@ class PipelineTest < Minitest::Test
     end
 
     assert_equal "<p>STALE</p>\n", result[:html]
+  end
+
+  def test_fetch_in_production_ignores_a_stored_file_path_that_differs_from_the_entrys
+    entry = hello_world_entry
+    @store.write_entry(entry.collection, entry.id, {
+      id: entry.id, collection: entry.collection, data: entry.data,
+      html: "<p>BUILT ELSEWHERE</p>\n", headings: [], digest: entry.digest, file_path: "/other/place/hello-world.md"
+    })
+
+    result = nil
+    Andromeda::Parser.stub(:parse, ->(*) { raise "production must never reconvert on read" }) do
+      result = pipeline(mode: :production).fetch(entry)
+    end
+
+    assert_equal "<p>BUILT ELSEWHERE</p>\n", result[:html]
   end
 
   # --- collection_index ------------------------------------------------------------

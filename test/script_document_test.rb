@@ -209,6 +209,27 @@ module ScriptDocumentTests
     MDX
   end
 
+  def test_a_dynamic_tag_name_is_cut_back_to_a_valid_element_name
+    ["p/data-injected=true", "p style=color:red;", " p "].each do |tag|
+      assert_equal %(<p id="a">x</p>), html(%(export const Tag = #{JSON.generate(tag)}\n\n<Tag id="a">x</Tag>\n)), tag
+    end
+  end
+
+  def test_a_dynamic_tag_name_that_cannot_be_an_element_raises
+    ["!--", ""].each do |tag|
+      error = assert_raises(Andromeda::JavaScriptError, tag) do
+        html(%(export const Tag = #{JSON.generate(tag)}\n\n<Tag id="a">x</Tag>\n))
+      end
+      assert_match(/Invalid element name/, error.message)
+    end
+  end
+
+  def test_valid_dynamic_tag_names_are_unchanged
+    %w[h2 my-card svg:rect linearGradient].each do |tag|
+      assert_equal %(<#{tag} id="a">x</#{tag}>), html(%(export const Tag = "#{tag}"\n\n<Tag id="a">x</Tag>\n)), tag
+    end
+  end
+
   def test_imports_outside_the_project_are_rejected_before_existence
     error = assert_raises(Andromeda::JavaScriptError) do
       html(%(import secret from "../../../../../../etc/hosts.json"\n\n{secret}\n))
