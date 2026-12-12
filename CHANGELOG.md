@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.12.1] - 2026-12-12
+
+### Fixed
+
+- Renaming or moving a file kept showing the old page in development when
+  its contents and id stayed the same: an `.md` renamed to `.mdx` was still
+  shown as Markdown, and relative images still pointed at the old
+  directory. The stored page is now reused only while the file is at the
+  same path.
+- A dynamic tag name in MDX, as in `export const Tag = "!--"` followed by
+  `<Tag>`, was written into the page as it was, producing broken markup.
+  The name is now validated as in Astro: text after a valid name is dropped
+  and a name that cannot be an element raises "Invalid element name".
+
 ## [0.12.0] - 2026-12-04
 
 ### Added
@@ -494,6 +508,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Generators: `andromeda:install`, `andromeda:collection`,
   `andromeda:component` and `andromeda:import_astro`.
 
+[0.12.1]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.12.1
 [0.12.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.12.0
 [0.11.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.11.0
 [0.10.0]: https://github.com/AndromedaCMS/andromeda_cms/releases/tag/v0.10.0
